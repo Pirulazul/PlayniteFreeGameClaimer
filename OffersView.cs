@@ -76,6 +76,7 @@ namespace PlayniteFreeGameClaimer
             toolbar.Children.Add(hideOwned);
 
             status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 8) };
+            status.SetResourceReference(StyleProperty, "BaseTextBlockStyle");
             DockPanel.SetDock(status, Dock.Top);
             layout.Children.Add(status);
             grid = new DataGrid { IsReadOnly = true, CanUserAddRows = false, AutoGenerateColumns = false, SelectionMode = DataGridSelectionMode.Single };
@@ -197,12 +198,7 @@ namespace PlayniteFreeGameClaimer
             var input = new TextBox { Margin = new Thickness(0, 4, 0, 8) };
             panel.Children.Add(new Label { Content = T("URL de la ficha oficial del juego", "Official product page URL"), Target = input });
             panel.Children.Add(input);
-            var dialog = new Window
-            {
-                Title = T("Vincular ficha de destino", "Link destination product"),
-                Content = panel, SizeToContent = SizeToContent.WidthAndHeight,
-                Owner = Window.GetWindow(this), WindowStartupLocation = WindowStartupLocation.CenterOwner
-            };
+            var dialog = plugin.CreateDialog(T("Vincular ficha de destino", "Link destination product"), panel);
             Button(panel, T("Comprobar", "Check"), () =>
             {
                 if (!string.IsNullOrWhiteSpace(input.Text)) dialog.DialogResult = true;
@@ -218,11 +214,7 @@ namespace PlayniteFreeGameClaimer
             panel.Children.Add(new Label { Content = T("Código de canje", "Redemption code") });
             var input = new PasswordBox { MaxLength = 120, Margin = new Thickness(0, 4, 0, 8) };
             panel.Children.Add(input);
-            var dialog = new Window
-            {
-                Title = T("Guardar código", "Save code"), Content = panel, SizeToContent = SizeToContent.WidthAndHeight,
-                Owner = Window.GetWindow(this), WindowStartupLocation = WindowStartupLocation.CenterOwner
-            };
+            var dialog = plugin.CreateDialog(T("Guardar código", "Save code"), panel);
             Button(panel, T("Guardar", "Save"), () =>
             {
                 if (!string.IsNullOrWhiteSpace(input.Password)) dialog.DialogResult = true;

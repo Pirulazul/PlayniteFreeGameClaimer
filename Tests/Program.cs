@@ -143,7 +143,20 @@ internal static class Program
             archive.GetEntry(Path.GetFileName(dll)).ExtractToFile(dll);
         }
 
-        new Application();
+        var application = new Application();
+        var themeText = new Style(typeof(System.Windows.Controls.TextBlock));
+        themeText.Setters.Add(new Setter(System.Windows.Controls.TextBlock.ForegroundProperty,
+            new DynamicResourceExtension("TextBrush")));
+        themeText.Setters.Add(new Setter(System.Windows.Controls.TextBlock.FontSizeProperty, 16d));
+        application.Resources["BaseTextBlockStyle"] = themeText;
+        application.Resources["TextBrush"] = System.Windows.Media.Brushes.WhiteSmoke;
+        var themedWindow = new Window();
+        var dialogs = Mock<IDialogsFactory>(call =>
+        {
+            if (call.MethodName == "CreateWindow") return themedWindow;
+            if (call.MethodName == "GetCurrentAppWindow") return null;
+            throw new NotSupportedException(call.MethodName);
+        });
         var paths = Mock<IPlaynitePathsAPI>(_ => folder);
         var mainView = Mock<IMainViewAPI>(_ => Dispatcher.CurrentDispatcher);
         var api = Mock<IPlayniteAPI>(call =>
@@ -152,6 +165,7 @@ internal static class Program
             {
                 case "get_Paths": return paths;
                 case "get_MainView": return mainView;
+                case "get_Dialogs": return dialogs;
                 case "GetType": return typeof(IPlayniteAPI);
                 default: throw new NotSupportedException(call.MethodName);
             }
@@ -160,9 +174,26 @@ internal static class Program
         var plugin = (GenericPlugin)Activator.CreateInstance(type, api);
         var settings = plugin.GetSettings(false);
         settings.BeginEdit();
-        Check(plugin.GetSettingsView(false) != null && settings.VerifySettings(out _), "packaged settings instantiate");
+        var settingsView = plugin.GetSettingsView(false);
+        Check(settingsView != null && settings.VerifySettings(out _), "packaged settings instantiate");
         settings.CancelEdit();
-        Check(plugin.GetSidebarItems().Single().Opened() is System.Windows.Controls.UserControl, "packaged sidebar instantiates");
+        var sidebar = (System.Windows.Controls.UserControl)plugin.GetSidebarItems().Single().Opened();
+        Check(sidebar != null, "packaged sidebar instantiates");
+        var sidebarPanel = (System.Windows.Controls.DockPanel)sidebar.Content;
+        var status = sidebarPanel.Children.OfType<System.Windows.Controls.TextBlock>().Single();
+        var settingsPanel = (System.Windows.Controls.StackPanel)((System.Windows.Controls.ScrollViewer)settingsView.Content).Content;
+        var headings = settingsPanel.Children.OfType<System.Windows.Controls.TextBlock>().ToArray();
+        var themedText = headings.Concat(new[] { status }).ToArray();
+        Check(headings.Length == 5 && themedText.All(block => block.FontSize == 16 &&
+            block.Foreground == System.Windows.Media.Brushes.WhiteSmoke), "sidebar status and settings headings use dark theme typography");
+        sidebar.Resources["TextBrush"] = System.Windows.Media.Brushes.DarkSlateGray;
+        settingsView.Resources["TextBrush"] = System.Windows.Media.Brushes.DarkSlateGray;
+        Check(themedText.All(block => block.Foreground == System.Windows.Media.Brushes.DarkSlateGray),
+            "text tracks a light theme brush without a hard-coded color");
+        var dialog = (Window)type.GetMethod("CreateDialog", BindingFlags.NonPublic | BindingFlags.Instance)
+            .Invoke(plugin, new object[] { "Theme test", new System.Windows.Controls.StackPanel() });
+        Check(dialog == themedWindow && dialog.Title == "Theme test",
+            "both dialog paths share Playnite's themed window factory");
         Check(plugin.GetMainMenuItems(null).Count() == 2, "both manual check commands are registered");
         plugin.OnApplicationStopped(new OnApplicationStoppedEventArgs());
     }

@@ -53,7 +53,7 @@ namespace PlayniteFreeGameClaimer
         public Claimer(IPlayniteAPI api) : base(api)
         {
             Properties = new GenericPluginProperties { HasSettings = true };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.4");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.5");
             Preferences saved = null;
             try { saved = LoadPluginSettings<Preferences>(); }
             catch (Exception) { message = T("Se usó la configuración predeterminada.", "Default settings were loaded."); }
@@ -71,13 +71,26 @@ namespace PlayniteFreeGameClaimer
 
         public override IEnumerable<SidebarItem> GetSidebarItems()
         {
+            var icon = new TextBlock { Text = "🎁", FontSize = 17, HorizontalAlignment = HorizontalAlignment.Center };
+            icon.SetResourceReference(FrameworkElement.StyleProperty, "BaseTextBlockStyle");
             yield return new SidebarItem
             {
                 Title = "Playnite Free Game Claimer",
                 Type = SiderbarItemType.View,
-                Icon = new TextBlock { Text = "🎁", FontSize = 17, HorizontalAlignment = HorizontalAlignment.Center },
+                Icon = icon,
                 Opened = OpenPanel
             };
+        }
+
+        internal Window CreateDialog(string title, Panel content)
+        {
+            var dialog = PlayniteApi.Dialogs.CreateWindow(new WindowCreationOptions { ShowMinimizeButton = false });
+            dialog.Title = title;
+            dialog.Content = content;
+            dialog.SizeToContent = SizeToContent.WidthAndHeight;
+            dialog.Owner = PlayniteApi.Dialogs.GetCurrentAppWindow();
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            return dialog;
         }
 
         public override IEnumerable<MainMenuItem> GetMainMenuItems(GetMainMenuItemsArgs args)

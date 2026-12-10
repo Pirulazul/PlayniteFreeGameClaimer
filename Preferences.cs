@@ -138,7 +138,9 @@ namespace PlayniteFreeGameClaimer
             {
                 var store = entry.Key;
                 var options = entry.Value;
-                panel.Children.Add(new TextBlock { Text = Labels.Shop(store), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 4) });
+                var heading = new TextBlock { Text = Labels.Shop(store), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 4) };
+                heading.SetResourceReference(StyleProperty, "BaseTextBlockStyle");
+                panel.Children.Add(heading);
                 var choices = new List<string>
                 {
                     Labels.T("Desactivado", "Disabled"),
