@@ -3,6 +3,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
@@ -76,23 +77,36 @@ namespace PlayniteFreeGameClaimer
             }
 
             var price = item.SelectToken("price.totalPrice");
-            if ((bool?)item["isCodeRedemptionOnly"] == true) return;
-            if ((int?)price?["originalPrice"] <= 0 ||
-                (currentGroup && (int?)price?["discountPrice"] > 0)) return;
-            if ((int?)price?["originalPrice"] == null ||
-                (currentGroup && (int?)price?["discountPrice"] == null))
-            {
-                result.Complete = false;
-                return;
-            }
-
             var categories = (item["categories"] as JArray)?.Select(x => (string)x["path"]).ToArray() ?? new string[0];
             var kind = (string)item["offerType"];
-            if (categories.Any(x => x != null && x.StartsWith("applications", StringComparison.Ordinal)) ||
-                !(kind == "BASE_GAME" || kind == "DLC" || kind == "ADD_ON" || kind == "BUNDLE" || kind == "EDITION")) return;
+            var vaulted = categories.Contains("freegames/vaulted", StringComparer.Ordinal) &&
+                categories.Contains("games", StringComparer.Ordinal);
             var slug = (item["catalogNs"]?["mappings"] as JArray)?.FirstOrDefault(x => (string)x["pageType"] == "productHome")?["pageSlug"]?.ToString();
             slug = slug ?? (item["offerMappings"] as JArray)?.FirstOrDefault()?["pageSlug"]?.ToString()
-                ?? (string)item["productSlug"] ?? (string)item["urlSlug"];
+                ?? (string)item["productSlug"];
+            if (vaulted)
+            {
+                // Epic exposes a separate zero-price offer for the revealed product.
+                // The teaser has only a campaign URL, with no product page.
+                if (!Regex.IsMatch(slug ?? "", @"^[A-Za-z0-9][A-Za-z0-9_-]*(?:/home)?$")) return;
+                if ((int?)price?["discountPrice"] == null) { result.Complete = false; return; }
+                if ((int?)price["discountPrice"] != 0) return;
+            }
+            else
+            {
+                if ((bool?)item["isCodeRedemptionOnly"] == true ||
+                    (int?)price?["originalPrice"] <= 0 ||
+                    (currentGroup && (int?)price?["discountPrice"] > 0)) return;
+                if ((int?)price?["originalPrice"] == null ||
+                    (currentGroup && (int?)price?["discountPrice"] == null))
+                {
+                    result.Complete = false;
+                    return;
+                }
+                if (categories.Any(x => x != null && x.StartsWith("applications", StringComparison.Ordinal)) ||
+                    !(kind == "BASE_GAME" || kind == "DLC" || kind == "ADD_ON" || kind == "BUNDLE" || kind == "EDITION")) return;
+            }
+            slug = slug ?? (string)item["urlSlug"];
             var url = "https://store.epicgames.com/free-games";
             if (!string.IsNullOrWhiteSpace(slug) && slug != "[]")
                 url = "https://store.epicgames.com/" + (kind == "BUNDLE" ? "bundles/" : "p/")

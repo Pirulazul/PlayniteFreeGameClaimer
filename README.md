@@ -1,8 +1,12 @@
-# Playnite Free Game Claimer 0.2.5
+# Playnite Free Game Claimer 0.2.7
 
 Complemento genérico para Playnite 10 Desktop. Interfaz en español o inglés. La actualización conserva el identificador de la extensión, los ajustes y el historial de la versión 0.1.0.
 
 El panel, los ajustes y los diálogos usan los recursos de texto del tema activo de Playnite.
+
+Epic también detecta los juegos revelados en su sorteo especial cuando el catálogo confirma el precio cero y proporciona una ficha de producto. Las fichas provisionales no generan avisos.
+
+Las promociones finalizadas se eliminan del historial 24 horas después de su fin. La limpieza se ejecuta al iniciar Playnite y cada minuto mientras está abierto, aunque estén desactivadas las consultas programadas. Las promociones con un código guardado pendiente permanecen hasta confirmar el canje.
 
 ## Uso
 

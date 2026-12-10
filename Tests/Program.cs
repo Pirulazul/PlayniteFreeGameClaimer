@@ -29,6 +29,18 @@ internal static class Program
         {
             if (args.FirstOrDefault() == "--live")
                 return Live(args.Skip(1).FirstOrDefault() ?? "ES").GetAwaiter().GetResult();
+            if (args.FirstOrDefault() == "--live-epic")
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) })
+                {
+                    var observed = new EpicFeed().Read(http, "ES", CancellationToken.None).GetAwaiter().GetResult();
+                    var now = DateTimeOffset.UtcNow;
+                    Check(observed.Offers.Any(offer => offer.Title == args[1] && offer.Start <= now && now < offer.End),
+                        "Epic ES reports the expected active giveaway " + args[1]);
+                }
+                return 0;
+            }
             if (args.FirstOrDefault() == "--live-prime-destinations")
             {
                 CheckDecemberDestinations().GetAwaiter().GetResult();
@@ -39,6 +51,7 @@ internal static class Program
             try
             {
                 Cycles(Path.Combine(folder, "ledger.json"));
+                HistoryRetention(Path.Combine(folder, "retention.json"));
                 Parsers();
                 Prime(Path.Combine(folder, "prime.json"));
                 if (args.Length != 0) Package(args[0], folder);
@@ -110,6 +123,32 @@ internal static class Program
             "relinking a store invalidates its previous check and ownership result");
     }
 
+    private static void HistoryRetention(string file)
+    {
+        var ended = new Cycle { Store = Store.Epic, Offer = Offer("ended", Day.AddDays(-7), Day) };
+        var pending = new Cycle { Store = Store.Prime, Offer = Offer("code", null, Day), EncryptedCode = "pending" };
+        var undated = new Cycle { Store = Store.Steam, Offer = Offer("undated") };
+        var ledger = new Ledger();
+        ledger.Cycles.AddRange(new[] { ended, pending, undated });
+        Check(!ledger.PruneHistory(Day.AddDays(1).AddTicks(-1)), "keeps ended promotions until 24 hours have elapsed");
+        ledger.Observe(Store.Steam, Array.Empty<Offer>(), Day.AddHours(1), false);
+        Check(ledger.PruneHistory(Day.AddDays(1)) && ledger.Cycles.SequenceEqual(new[] { pending, undated }),
+            "purges at 24 hours, preserving unredeemed codes and undated offers after failed checks");
+        ledger.Observe(Store.Epic, new[] { Offer("ended", Day.AddDays(-7), Day) }, Day.AddDays(1), true);
+        Check(ledger.Cycles.Count == 2, "stale catalog entries do not restore purged games");
+        ledger.Observe(Store.Steam, Array.Empty<Offer>(), Day.AddDays(1), true);
+        Check(ledger.PruneHistory(Day.AddDays(2)) && ledger.Cycles.Single() == pending,
+            "the 24-hour clock starts at confirmed disappearance for undated offers");
+        pending.CodeRedeemed = true;
+        pending.EncryptedCode = null;
+        Check(ledger.PruneHistory(Day.AddDays(2)), "old offers can be purged after their codes are redeemed");
+        ledger.Save(file);
+        ledger = Ledger.Load(file);
+        Check(ledger.Cycles.Count == 0, "purge survives restart");
+        ledger.Observe(Store.Epic, new[] { Offer("ended", Day.AddDays(2), Day.AddDays(3)) }, Day.AddDays(2), true);
+        Check(Notify(ledger, Store.Epic, Day.AddDays(2)) == 1, "the same game can notify again in a new cycle after purge");
+    }
+
     private static void Parsers()
     {
         var epic = EpicFeed.Parse(JObject.Parse(@"{
@@ -122,6 +161,33 @@ internal static class Program
             ]}],'upcomingPromotionalOffers':[]}
           }]}}}}"));
         Check(epic.Complete && epic.Offers.Single().Url == "https://store.epicgames.com/p/example", "Epic rejects ordinary discount");
+        var holiday = JObject.Parse(@"{
+          'data':{'Catalog':{'searchStore':{'elements':[{
+            'id':'revealed','namespace':'game','title':'Example Deluxe Edition','offerType':'OTHERS',
+            'isCodeRedemptionOnly':true,'productSlug':'example--deluxe-edition','urlSlug':'holiday-mysterygame1',
+            'categories':[{'path':'freegames/vaulted'},{'path':'freegames'},{'path':'games'},{'path':'applications'}],
+            'price':{'totalPrice':{'originalPrice':0,'discountPrice':0}},
+            'promotions':{'promotionalOffers':[{'promotionalOffers':[
+              {'startDate':'2026-12-10T16:00:00Z','endDate':'2026-12-17T16:00:00Z','discountSetting':{'discountPercentage':0}}
+            ]}],'upcomingPromotionalOffers':[]}
+          }]}}}}");
+        var elements = (JArray)holiday.SelectToken("data.Catalog.searchStore.elements");
+        var teaser = (JObject)elements[0].DeepClone();
+        teaser["id"] = "teaser";
+        teaser["productSlug"] = "[]";
+        elements.Add(teaser);
+        var genericCode = (JObject)elements[0].DeepClone();
+        genericCode["id"] = "generic-code";
+        genericCode["categories"] = JArray.Parse(@"[{'path':'games'}]");
+        elements.Add(genericCode);
+        var paid = (JObject)elements[0].DeepClone();
+        paid["id"] = "paid";
+        paid.SelectToken("price.totalPrice")["discountPrice"] = 199;
+        elements.Add(paid);
+        var resolved = EpicFeed.Parse(holiday);
+        Check(resolved.Complete && resolved.Offers.Single().Id == "game/revealed" &&
+            resolved.Offers.Single().Url == "https://store.epicgames.com/p/example--deluxe-edition",
+            "Epic includes a revealed vaulted giveaway and excludes teasers, unrelated code offers and paid products");
         var steam = JObject.Parse(@"{'name':'Example','type':'game','package_groups':[{'subs':[
             {'packageid':11,'is_free_license':true,'price_in_cents_with_discount':0,'option_text':'Regular F2P'},
             {'packageid':12,'is_free_license':true,'price_in_cents_with_discount':0,'option_text':'Limited Free Promotional Package'}

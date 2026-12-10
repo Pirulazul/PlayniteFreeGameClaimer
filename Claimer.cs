@@ -36,6 +36,7 @@ namespace PlayniteFreeGameClaimer
         private readonly Settings settings;
         private readonly string path;
         private readonly DispatcherTimer timer;
+        private readonly DispatcherTimer historyTimer;
         private readonly CancellationTokenSource stop = new CancellationTokenSource();
         private readonly Dictionary<Store, string> feedStatus = new Dictionary<Store, string>();
         private Ledger ledger;
@@ -53,7 +54,7 @@ namespace PlayniteFreeGameClaimer
         public Claimer(IPlayniteAPI api) : base(api)
         {
             Properties = new GenericPluginProperties { HasSettings = true };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.5");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.7");
             Preferences saved = null;
             try { saved = LoadPluginSettings<Preferences>(); }
             catch (Exception) { message = T("Se usó la configuración predeterminada.", "Default settings were loaded."); }
@@ -62,6 +63,14 @@ namespace PlayniteFreeGameClaimer
             LoadHistory();
             timer = new DispatcherTimer(DispatcherPriority.Background, api.MainView.UIDispatcher);
             timer.Tick += async (_, __) => await Run();
+            historyTimer = new DispatcherTimer(DispatcherPriority.Background, api.MainView.UIDispatcher)
+            {
+                Interval = TimeSpan.FromMinutes(1)
+            };
+            historyTimer.Tick += (_, __) =>
+            {
+                if (!busy && CleanHistory()) Render();
+            };
         }
 
         public override ISettings GetSettings(bool firstRunSettings) => settings;
@@ -112,6 +121,7 @@ namespace PlayniteFreeGameClaimer
         private Control OpenPanel()
         {
             if (view == null) view = new OffersView(this);
+            if (!busy) CleanHistory();
             Render();
             return view;
         }
@@ -122,6 +132,8 @@ namespace PlayniteFreeGameClaimer
             {
                 if (stop.IsCancellationRequested) return;
                 started = true;
+                if (CleanHistory()) Render();
+                historyTimer.Start();
                 Schedule();
                 if (settings.Current.Startup) await Run();
             });
@@ -130,6 +142,7 @@ namespace PlayniteFreeGameClaimer
         public override void OnApplicationStopped(OnApplicationStoppedEventArgs args)
         {
             timer.Stop();
+            historyTimer.Stop();
             stop.Cancel();
             http.Dispose();
         }
@@ -161,6 +174,13 @@ namespace PlayniteFreeGameClaimer
                 message = T("No se pudo guardar el historial.", "History could not be saved.");
                 return false;
             }
+        }
+
+        private bool CleanHistory()
+        {
+            if (ledger?.PruneHistory(DateTimeOffset.UtcNow) != true) return false;
+            SaveHistory();
+            return true;
         }
 
         internal async Task Run(bool checkAll = false)
@@ -243,6 +263,7 @@ namespace PlayniteFreeGameClaimer
             finally
             {
                 busy = false;
+                if (!stop.IsCancellationRequested) CleanHistory();
                 Render();
             }
         }
@@ -609,7 +630,7 @@ namespace PlayniteFreeGameClaimer
             if (busy || ledger == null || cycle.Store != Store.Prime || string.IsNullOrEmpty(cycle.EncryptedCode)) return;
             cycle.CodeRedeemed = true;
             cycle.EncryptedCode = null;
-            SaveHistory();
+            if (!CleanHistory()) SaveHistory();
             Render();
         }
 

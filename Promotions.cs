@@ -62,6 +62,7 @@ namespace PlayniteFreeGameClaimer
 
     internal sealed class Ledger
     {
+        private static readonly TimeSpan HistoryRetention = TimeSpan.FromDays(1);
         public List<Cycle> Cycles { get; set; } = new List<Cycle>();
         public string SteamAccount { get; set; }
         public bool SteamPaused { get; set; }
@@ -73,6 +74,7 @@ namespace PlayniteFreeGameClaimer
             var seen = new HashSet<Guid>();
             foreach (var offer in offers.OrderBy(o => o.Start))
             {
+                if (offer.End <= now - HistoryRetention) continue;
                 var history = Cycles.Where(c => c.Store == store && c.Offer.Id == offer.Id);
                 var cycle = history.LastOrDefault(c => offer.Start.HasValue && c.Offer.Start == offer.Start)
                     ?? history.LastOrDefault(c => !c.Closed.HasValue &&
@@ -125,6 +127,13 @@ namespace PlayniteFreeGameClaimer
 
         public static bool Active(Cycle cycle, DateTimeOffset now) =>
             !cycle.Closed.HasValue && !(cycle.Offer.Start > now) && !(cycle.Offer.End <= now);
+
+        public bool PruneHistory(DateTimeOffset now)
+        {
+            var cutoff = now - HistoryRetention;
+            return Cycles.RemoveAll(c => (c.Closed ?? c.Offer.End) <= cutoff &&
+                (c.CodeRedeemed || string.IsNullOrEmpty(c.EncryptedCode))) > 0;
+        }
 
         public List<Cycle> MarkNotifications(Store store, DateTimeOffset now, Func<Cycle, bool> enabled)
         {
