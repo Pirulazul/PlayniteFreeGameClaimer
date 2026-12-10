@@ -2,6 +2,7 @@
 // Store page selectors and IndieGala claim endpoint adapted from spin311/epic-free-games-claim on 2026-12-10.
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
@@ -19,26 +20,10 @@ namespace PlayniteFreeGameClaimer
             switch (cycle.Store)
             {
                 case Store.Epic:
-                    if (!Uri.TryCreate(offer.Url, UriKind.Absolute, out var epic) || epic.Host != "store.epicgames.com" ||
-                        !(epic.AbsolutePath.StartsWith("/p/") || epic.AbsolutePath.StartsWith("/bundles/"))) return null;
-                    var route = epic.AbsolutePath.TrimEnd('/');
-                    var state = await web.Read(epic.GetLeftPart(UriPartial.Path) + "?lang=en-US",
-                        u => u.Host == epic.Host && u.AbsolutePath.TrimEnd('/').EndsWith(route, StringComparison.Ordinal), @"
-for (let i = 0; i < 16; i++) {
-    const login = document.querySelector('egs-navigation')?.getAttribute('isloggedin');
-    if (login === 'false') return {state:'login'};
-    for (const button of document.querySelectorAll('button[class*=""_sidebarBuyButton_""], [data-testid=""purchase-cta-button""]')) {
-        const label = button.textContent.trim().toLowerCase();
-        if (login === 'true' && button.getClientRects().length && (label === 'in library' || label === 'en la biblioteca'))
-            return {state:'owned'};
-    }
-    await new Promise(resolve => setTimeout(resolve, 250));
-}
-return {};", token);
-                    return (string)state["state"];
+                    return await Epic(offer.Url, null, token);
                 case Store.Gog:
                     if (offer.GogProduct <= 0) return null;
-                    return await Gog(offer, acquire, token);
+                    return await Gog(offer.GogProduct, acquire, token);
                 case Store.IndieGala:
                     return await IndieGala(offer, acquire, token);
                 default:
@@ -46,11 +31,65 @@ return {};", token);
             }
         }
 
-        private async Task<string> Gog(Offer offer, bool acquire, CancellationToken token)
+        public async Task<string> Epic(string url, string expectedTitle, CancellationToken token)
+        {
+            var link = PrimeTarget.ProductLink(url);
+            if (link?.Destination != Destination.Epic) return null;
+            var epic = new Uri(link.Url);
+            var route = epic.AbsolutePath.TrimEnd('/');
+            var state = await web.Read(link.Url + "?lang=en-US",
+                u => u.Host == epic.Host && u.AbsolutePath.TrimEnd('/').EndsWith(route, StringComparison.Ordinal), @"
+const expected = " + JsonConvert.SerializeObject(expectedTitle) + @";
+const normalized = title => title.replace(/[™®]/g, '').normalize('NFKC').replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim().toUpperCase();
+for (let i = 0; i < 16; i++) {
+    const login = document.querySelector('egs-navigation')?.getAttribute('isloggedin');
+    if (login === 'false') return {state:'login'};
+    if (expected && !Array.from(document.querySelectorAll('h1')).some(h => normalized(h.textContent) === expected)) {
+        await new Promise(resolve => setTimeout(resolve, 250));
+        continue;
+    }
+    for (const button of document.querySelectorAll('button[class*=""_sidebarBuyButton_""], [data-testid=""purchase-cta-button""]')) {
+        const labels = [button.textContent, button.getAttribute('aria-label')].map(text =>
+            (text || '').replace(/\s+/g, ' ').trim().toLowerCase());
+        if (login === 'true' && button.getClientRects().length &&
+            labels.some(label => /^(in (your )?library|en (tu|la) biblioteca|ya en (tu|la) biblioteca)$/.test(label)))
+            return {state:'owned'};
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+}
+return {};", token);
+            return (string)state["state"];
+        }
+
+        public async Task<string> Microsoft(string url, string title, CancellationToken token)
+        {
+            var link = PrimeTarget.ProductLink(url);
+            if (link?.Destination != Destination.Microsoft) return null;
+            var product = new Uri(link.Url);
+            var productId = product.Segments.Last().Trim('/');
+            var state = await web.Read(product.AbsoluteUri, u => PrimeTarget.ProductLink(u.AbsoluteUri)?.Destination == Destination.Microsoft &&
+                string.Equals(u.Segments.Last().Trim('/'), productId, StringComparison.OrdinalIgnoreCase), @"
+const expected = " + JsonConvert.SerializeObject(PrimeTarget.NormalizeTitle(title)) + @";
+const normalized = text => text.replace(/[™®]/g, '').normalize('NFKC').replace(/\s+/g, ' ').trim().toUpperCase();
+for (let i = 0; i < 16; i++) {
+    const main = document.querySelector('main');
+    if (main && Array.from(main.querySelectorAll('h1')).some(h => normalized(h.textContent) === expected)) {
+        const ctas = main.querySelectorAll('button, [role=button], [role=status]');
+        if (Array.from(ctas).some(el => el.getClientRects().length &&
+            /^(you own this|you own this game|ya tienes este juego|ya es tuyo)$/i.test((el.getAttribute('aria-label') || el.textContent).trim())))
+            return {state:'owned'};
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+}
+return {};", token);
+            return (string)state["state"];
+        }
+
+        public async Task<string> Gog(long product, bool acquire, CancellationToken token)
         {
             var gog = await web.Read("https://www.gog.com/en/", u => u.Host == "www.gog.com", @"
 const options = {cache:'no-store', headers:{Accept:'application/json'}};
-const id = " + offer.GogProduct.ToString(CultureInfo.InvariantCulture) + @";
+const id = " + product.ToString(CultureInfo.InvariantCulture) + @";
 const first = await fetch('/user/data/games', options);
 if (first.status === 401) return {state:'login'};
 if (!first.ok || first.redirected) return {};

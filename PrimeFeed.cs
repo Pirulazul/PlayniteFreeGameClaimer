@@ -115,8 +115,10 @@ return await response.json();", token);
                 var title = (string)item.SelectToken("assets.title");
                 var itemId = (string)item["id"];
                 if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(itemId)) continue;
-                var url = ClaimUrl((string)item.SelectToken("assets.externalClaimLink"));
-                var destination = ToDestination(url, (bool?)item["isDirectEntitlement"] == true);
+                var link = (string)item.SelectToken("assets.externalClaimLink");
+                var url = ClaimUrl(link);
+                var target = PrimeTarget.ProductLink(link);
+                var destination = target?.Destination ?? ToDestination(url, (bool?)item["isDirectEntitlement"] == true);
                 foreach (var offer in item["offers"] as JArray ?? new JArray())
                 {
                     var eligibility = offer.SelectToken("offerSelfConnection.eligibility");
@@ -130,7 +132,7 @@ return await response.json();", token);
                     result.Offers.Add(new Offer
                     {
                         Id = itemId + "/" + id, Title = title, Url = url, Category = Category.Game,
-                        End = end, Destination = destination, DeliveryClaimed = claimed == true,
+                        End = end, Destination = destination, TargetProductUrl = target?.Url, DeliveryClaimed = claimed == true,
                         DeliveryCanClaim = (bool?)eligibility?["canClaim"] == true
                     });
                 }
@@ -142,22 +144,19 @@ return await response.json();", token);
         {
             if (!Uri.TryCreate(value, UriKind.Absolute, out var source) || source.Scheme != "https" ||
                 !(source.Host == "gaming.amazon.com" || IsLuna(source.Host))) return Home;
-            var path = Regex.Match(source.AbsolutePath, @"^(?:/claims)?(/[a-zA-Z0-9._-]+/dp/[a-zA-Z0-9_-]+)/?$");
+            var path = Regex.Match(source.AbsolutePath, @"^(?:/claims)?(/[a-zA-Z0-9_-]+/dp/[a-zA-Z0-9][a-zA-Z0-9._-]*)(?:/details)?/?$");
             return path.Success ? "https://luna.amazon.com/claims" + path.Groups[1].Value : Home;
         }
 
         private static Destination ToDestination(string link, bool direct)
         {
-            if (direct) return Destination.AmazonGames;
             var parts = new Uri(link).AbsolutePath.Split('/');
-            if (parts.Length < 5) return Destination.Unknown;
-            var name = parts[2];
-            if (name.EndsWith("-epic", StringComparison.OrdinalIgnoreCase)) return Destination.Epic;
-            if (name.EndsWith("-gog", StringComparison.OrdinalIgnoreCase)) return Destination.Gog;
-            if (name.EndsWith("-microsoft", StringComparison.OrdinalIgnoreCase)) return Destination.Microsoft;
-            if (name.EndsWith("-aga", StringComparison.OrdinalIgnoreCase)) return Destination.AmazonGames;
-            if (name.EndsWith("-legacy", StringComparison.OrdinalIgnoreCase)) return Destination.Legacy;
-            return Destination.Unknown;
+            var name = parts.Length >= 5 ? parts[2].ToLowerInvariant() : "";
+            if (name.EndsWith("-epic") || name.EndsWith("-egs")) return Destination.Epic;
+            if (name.EndsWith("-gog")) return Destination.Gog;
+            if (name.EndsWith("-microsoft") || name.EndsWith("-ms") || name.EndsWith("-xbox")) return Destination.Microsoft;
+            if (name.EndsWith("-legacy")) return Destination.Legacy;
+            return direct || name.EndsWith("-aga") || name.EndsWith("-amazon-games") ? Destination.AmazonGames : Destination.Unknown;
         }
 
         public static string RedeemUrl(Destination destination, string offerUrl)

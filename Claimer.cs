@@ -38,8 +38,6 @@ namespace PlayniteFreeGameClaimer
         private readonly DispatcherTimer timer;
         private readonly CancellationTokenSource stop = new CancellationTokenSource();
         private readonly Dictionary<Store, string> feedStatus = new Dictionary<Store, string>();
-        private readonly HashSet<Guid> verifiedOwned = new HashSet<Guid>();
-        private readonly HashSet<Guid> verifiedAvailable = new HashSet<Guid>();
         private Ledger ledger;
         private OffersView view;
         private bool busy;
@@ -55,7 +53,7 @@ namespace PlayniteFreeGameClaimer
         public Claimer(IPlayniteAPI api) : base(api)
         {
             Properties = new GenericPluginProperties { HasSettings = true };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.0");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.4");
             Preferences saved = null;
             try { saved = LoadPluginSettings<Preferences>(); }
             catch (Exception) { message = T("Se usó la configuración predeterminada.", "Default settings were loaded."); }
@@ -87,8 +85,14 @@ namespace PlayniteFreeGameClaimer
             yield return new MainMenuItem
             {
                 MenuSection = "Playnite Free Game Claimer",
-                Description = T("Comprobar ofertas ahora", "Check offers now"),
+                Description = T("Comprobar", "Check"),
                 Action = async _ => await Run()
+            };
+            yield return new MainMenuItem
+            {
+                MenuSection = "Playnite Free Game Claimer",
+                Description = T("Comprobar todos", "Check all"),
+                Action = async _ => await Run(checkAll: true)
             };
         }
 
@@ -146,7 +150,7 @@ namespace PlayniteFreeGameClaimer
             }
         }
 
-        internal async Task Run()
+        internal async Task Run(bool checkAll = false)
         {
             if (busy || stop.IsCancellationRequested) return;
             if (ledger == null) LoadHistory();
@@ -157,8 +161,6 @@ namespace PlayniteFreeGameClaimer
             try
             {
                 var country = settings.Current.Country;
-                verifiedOwned.Clear();
-                verifiedAvailable.Clear();
                 var reads = feeds.Where(f => settings.Current.Stores[f.Store].Mode != Mode.Disabled)
                     .Select(async f => new StoreResult { Store = f.Store, Snapshot = await Read(f, country) }).ToList();
                 if (settings.Current.Stores[Store.Prime].Mode != Mode.Disabled)
@@ -172,6 +174,7 @@ namespace PlayniteFreeGameClaimer
                     if (result.Snapshot == null)
                     {
                         if (result.Store != Store.Prime) feedStatus[result.Store] = T("Falló la consulta", "Check failed");
+                        else await FillPrimeDestinations(DateTimeOffset.UtcNow);
                         continue;
                     }
 
@@ -179,18 +182,31 @@ namespace PlayniteFreeGameClaimer
                     var snapshot = result.Snapshot;
                     var market = result.Store == Store.Epic || result.Store == Store.Steam ? country : null;
                     ledger.Observe(result.Store, snapshot.Offers, now, snapshot.Complete, market);
+                    if (result.Store == Store.Prime) await FillPrimeDestinations(now);
                     if (!SaveHistory()) return;
                     feedStatus[result.Store] = (snapshot.Complete || result.Store == Store.Prime ? T("Comprobada", "Checked") :
                         T("Consulta parcial", "Partial check")) + " · " + now.ToLocalTime().ToString("g");
 
                     var current = ledger.Cycles.Where(c => c.Store == result.Store && Ledger.Active(c, now) &&
                         snapshot.Offers.Contains(c.Offer) && options.Includes(c.Offer.Category)).ToList();
+                    if (result.Store == Store.Prime)
+                    {
+                        foreach (var cycle in current.Where(c => c.Offer.Destination == Destination.Epic &&
+                            string.IsNullOrEmpty(c.Offer.TargetProductUrl)))
+                        {
+                            var official = PrimeTarget.OfficialEpicPage(cycle.Offer.Title);
+                            if (official == null) continue;
+                            cycle.Offer.TargetProductUrl = official;
+                            cycle.InvalidateCheck();
+                        }
+                    }
+                    var toCheck = current.Where(c => c.NeedsCheck(options.Mode, checkAll)).ToList();
                     if (result.Store == Store.Steam)
-                        await ProcessSteam(current, options);
+                        await ProcessSteam(toCheck, options);
                     else if (result.Store == Store.Prime)
-                        await ProcessPrime(current, options);
+                        await ProcessPrime(toCheck, options);
                     else
-                        await ProcessWebStore(current, options);
+                        await ProcessWebStore(toCheck, options);
                     if (stop.IsCancellationRequested) return;
 
                     var notifications = ledger.MarkNotifications(result.Store, now, c => current.Contains(c) &&
@@ -239,10 +255,10 @@ namespace PlayniteFreeGameClaimer
             foreach (var cycle in cycles)
             {
                 if (stop.IsCancellationRequested || settings.Current.Stores[Store.Steam].Mode != options.Mode) break;
-                if (cycle.ConfirmedManually) continue;
                 try
                 {
-                    var acquire = options.Mode == Mode.Automatic && !cycle.RequestedSteamClaim;
+                    cycle.LastOwnership = Ownership.Unknown;
+                    var acquire = options.Mode == Mode.Automatic && !cycle.RequestedSteamClaim && !cycle.ConfirmedManually;
                     if (acquire)
                     {
                         // An ambiguous result must not lead to another license request on restart.
@@ -260,10 +276,10 @@ namespace PlayniteFreeGameClaimer
                             break;
                         case "owned":
                             cycle.OwnedBy = account;
-                            verifiedOwned.Add(cycle.Id);
+                            cycle.LastOwnership = Ownership.Owned;
                             break;
                         case "ready":
-                            verifiedAvailable.Add(cycle.Id);
+                            cycle.LastOwnership = Ownership.Available;
                             break;
                         case "login":
                         case "different":
@@ -271,6 +287,7 @@ namespace PlayniteFreeGameClaimer
                             goto case "challenge";
                         case "challenge":
                             ledger.SteamPaused = true;
+                            InvalidateChecks(Store.Steam);
                             if (!SaveHistory()) throw new IOException();
                             PlayniteApi.Notifications.Add(new NotificationMessage(Id + ":steam-session",
                                 T("Revisa la sesión de Steam y vuelve a vincular la cuenta.", "Check your Steam session and link your account again."),
@@ -282,6 +299,7 @@ namespace PlayniteFreeGameClaimer
                         default:
                             break;
                     }
+                    cycle.CheckedMode = options.Mode;
                     if (!SaveHistory()) throw new IOException();
                 }
                 catch (Exception) when (!stop.IsCancellationRequested && ledger != null)
@@ -304,6 +322,7 @@ namespace PlayniteFreeGameClaimer
                     if (!ledger.PrimeNeedsLogin)
                     {
                         ledger.PrimeNeedsLogin = true;
+                        InvalidateChecks(Store.Prime);
                         if (SaveHistory())
                             PlayniteApi.Notifications.Add(new NotificationMessage(Id + ":prime-session",
                                 T("Prime Gaming necesita una sesión de Amazon Luna.", "Prime Gaming needs an Amazon Luna session."), NotificationType.Info));
@@ -324,16 +343,34 @@ namespace PlayniteFreeGameClaimer
         private async Task<StoreResult> ReadPrimeResult() =>
             new StoreResult { Store = Store.Prime, Snapshot = await ReadPrime() };
 
+        private async Task FillPrimeDestinations(DateTimeOffset now)
+        {
+            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
+            {
+                deadline.CancelAfter(TimeSpan.FromSeconds(10));
+                try
+                {
+                    if (await PrimeAnnouncements.FillMissing(http, ledger.Cycles, now, deadline.Token)) SaveHistory();
+                }
+                catch (OperationCanceledException) when (!stop.IsCancellationRequested) { }
+            }
+        }
+
         private async Task ProcessPrime(IEnumerable<Cycle> cycles, StoreOptions options)
         {
             var prime = new PrimeFeed();
             var web = new StoreWeb(PlayniteApi.WebViews);
+            var target = new PrimeTarget(web, http);
+            var ownership = new StoreOwnership(web);
             foreach (var cycle in cycles)
             {
                 if (stop.IsCancellationRequested) return;
                 var offer = cycle.Offer;
+                await VerifyPrimeOwnership(cycle, target, ownership);
+                if (stop.IsCancellationRequested) return;
+                cycle.CheckedMode = options.Mode;
+                if (IsOwned(cycle)) continue;
                 var usesCode = PrimeFeed.UsesCode(offer.Destination);
-                if (offer.DeliveryClaimed && offer.Destination == Destination.AmazonGames) verifiedOwned.Add(cycle.Id);
                 if (cycle.ConfirmedManually || cycle.CodeRedeemed || !string.IsNullOrEmpty(cycle.EncryptedCode)) continue;
                 var acquire = offer.DeliveryCanClaim && !offer.DeliveryClaimed && !cycle.RequestedPrimeClaim && options.Mode == Mode.Automatic &&
                     settings.Current.Stores[Store.Prime].Mode == Mode.Automatic &&
@@ -369,6 +406,78 @@ namespace PlayniteFreeGameClaimer
             }
         }
 
+        private async Task VerifyPrimeOwnership(Cycle cycle, PrimeTarget target, StoreOwnership ownership)
+        {
+            var offer = cycle.Offer;
+            cycle.LastOwnership = Ownership.Unknown;
+            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
+            {
+                deadline.CancelAfter(TimeSpan.FromSeconds(20));
+                try { await target.Resolve(offer, deadline.Token); }
+                catch (Exception) when (!stop.IsCancellationRequested) { }
+                if (stop.IsCancellationRequested) return;
+
+                try
+                {
+                    if (offer.Destination == Destination.AmazonGames && offer.DeliveryClaimed)
+                        cycle.LastOwnership = Ownership.Owned;
+                    else if (offer.Destination == Destination.Gog)
+                    {
+                        if (offer.GogProduct <= 0)
+                            offer.GogProduct = await target.GogId(offer, settings.Current.Country, deadline.Token);
+                        if (offer.GogProduct > 0)
+                            RecordTargetOwnership(cycle, await ownership.Gog(offer.GogProduct, false, deadline.Token));
+                    }
+                    else if (offer.Destination == Destination.Epic)
+                    {
+                        var link = PrimeTarget.ProductLink(offer.TargetProductUrl);
+                        var url = link?.Destination == Destination.Epic ? link.Url : PrimeTarget.EpicCandidate(offer);
+                        if (url != null)
+                            RecordTargetOwnership(cycle, await ownership.Epic(url, PrimeAnnouncements.TitleKey(offer.Title), deadline.Token));
+                    }
+                    else if (offer.Destination == Destination.Microsoft)
+                        RecordTargetOwnership(cycle, await ownership.Microsoft(offer.TargetProductUrl, offer.Title, deadline.Token));
+                }
+                catch (Exception) when (!stop.IsCancellationRequested) { }
+            }
+        }
+
+        private void RecordTargetOwnership(Cycle cycle, string state)
+        {
+            if (state == "owned") cycle.LastOwnership = Ownership.Owned;
+            else if (state == "available") cycle.LastOwnership = Ownership.Available;
+        }
+
+        internal async Task LinkPrimeTarget(Cycle cycle, string url)
+        {
+            if (busy || ledger == null || cycle.Store != Store.Prime) return;
+            var product = PrimeTarget.ProductLink(url);
+            if (product == null || (cycle.Offer.Destination != Destination.Unknown && cycle.Offer.Destination != product.Destination))
+            {
+                message = T("Introduce la ficha oficial del juego en su tienda de destino.",
+                    "Enter the game's official product page on its destination store.");
+                Render();
+                return;
+            }
+            busy = true;
+            Render();
+            try
+            {
+                cycle.InvalidateCheck();
+                cycle.Offer.Destination = product.Destination;
+                cycle.Offer.TargetProductUrl = product.Url;
+                cycle.Offer.GogProduct = 0;
+                var web = new StoreWeb(PlayniteApi.WebViews);
+                await VerifyPrimeOwnership(cycle, new PrimeTarget(web, http), new StoreOwnership(web));
+                if (cycle.LastOwnership != Ownership.Unknown) cycle.CheckedMode = settings.Current.Stores[Store.Prime].Mode;
+                if (!stop.IsCancellationRequested && SaveHistory())
+                    message = IsOwned(cycle) ? T("Propiedad confirmada en destino.", "Ownership confirmed at destination.") :
+                        T("Ficha guardada. Consulta el estado en la lista.", "Product page saved. See its status in the list.");
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            finally { busy = false; Render(); }
+        }
+
         private async Task ProcessWebStore(IEnumerable<Cycle> cycles, StoreOptions options)
         {
             var session = new StoreOwnership(new StoreWeb(PlayniteApi.WebViews));
@@ -382,6 +491,7 @@ namespace PlayniteFreeGameClaimer
                     !cycle.ConfirmedManually && !cycle.OtherStoreClaimed;
                 try
                 {
+                    cycle.LastOwnership = Ownership.Unknown;
                     if (acquire)
                     {
                         if (cycle.Store == Store.Gog) cycle.RequestedGogClaim = true;
@@ -390,8 +500,8 @@ namespace PlayniteFreeGameClaimer
                     }
                     switch (await session.Check(cycle, acquire, stop.Token))
                     {
-                        case "owned": verifiedOwned.Add(cycle.Id); break;
-                        case "available": verifiedAvailable.Add(cycle.Id); break;
+                        case "owned": cycle.LastOwnership = Ownership.Owned; break;
+                        case "available": cycle.LastOwnership = Ownership.Available; break;
                         case "claimed": cycle.OtherStoreClaimed = true; break;
                         case "login":
                         case "challenge":
@@ -401,11 +511,13 @@ namespace PlayniteFreeGameClaimer
                                 cycle.RequestedIndieClaim = false;
                             }
                             ledger.PausedWebStores.Add(cycle.Store);
+                            InvalidateChecks(cycle.Store);
                             if (!SaveHistory()) throw new IOException();
                             PlayniteApi.Notifications.Add(new NotificationMessage(Id + ":session:" + cycle.Store,
                                 Shop(cycle.Store) + " · " + T("Revisa la sesión en Cuentas.", "Check the session under Accounts."), NotificationType.Info));
                             return;
                     }
+                    cycle.CheckedMode = options.Mode;
                 }
                 catch (Exception) when (!stop.IsCancellationRequested && ledger != null)
                 {
@@ -415,9 +527,17 @@ namespace PlayniteFreeGameClaimer
             }
         }
 
-        internal bool IsOwned(Cycle cycle) => verifiedOwned.Contains(cycle.Id) && !cycle.ClaimedAutomatically &&
+        internal bool IsOwned(Cycle cycle) => cycle.LastOwnership == Ownership.Owned && !cycle.ClaimedAutomatically &&
             !cycle.OtherStoreClaimed;
-        internal bool IsAvailable(Cycle cycle) => verifiedAvailable.Contains(cycle.Id);
+        internal bool IsAvailable(Cycle cycle) => cycle.LastOwnership == Ownership.Available;
+
+        private void InvalidateChecks(Store store)
+        {
+            foreach (var cycle in ledger.Cycles.Where(c => c.Store == store ||
+                (c.Store == Store.Prime && (store == Store.Gog && c.Offer.Destination == Destination.Gog ||
+                    store == Store.Epic && c.Offer.Destination == Destination.Epic))))
+                cycle.InvalidateCheck();
+        }
 
         internal async Task OpenAccount(Store store)
         {
@@ -433,6 +553,7 @@ namespace PlayniteFreeGameClaimer
             {
                 OpenWeb(address);
                 ledger.PausedWebStores.Remove(store);
+                InvalidateChecks(store);
                 ready = SaveHistory();
             }
             catch (Exception)
@@ -495,6 +616,7 @@ namespace PlayniteFreeGameClaimer
                     var oldAccount = ledger.SteamAccount;
                     ledger.SteamAccount = account;
                     ledger.SteamPaused = false;
+                    InvalidateChecks(Store.Steam);
                     if (oldAccount != account)
                     {
                         foreach (var cycle in ledger.Cycles.Where(c => c.Store == Store.Steam))

@@ -8,7 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Promotions.cs;../StoreFeeds.cs;../EpicFeed.cs;../SteamFeed.cs;../GogFeed.cs;../IndieGalaFeed.cs;../SteamSession.cs" />
-    <Compile Include="../PrimeFeed.cs;../StoreWeb.cs;../Redemption.cs" />
+    <Compile Include="../PrimeFeed.cs;../PrimeTarget.cs;../PrimeAnnouncements.cs;../StoreWeb.cs;../Redemption.cs" />
     <PackageReference Include="PlayniteSDK" Version="6.13.0" />
     <PackageReference Include="Newtonsoft.Json" Version="10.0.3" />
     <PackageReference Include="AngleSharp" Version="0.9.9" />

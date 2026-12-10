@@ -29,6 +29,11 @@ internal static class Program
         {
             if (args.FirstOrDefault() == "--live")
                 return Live(args.Skip(1).FirstOrDefault() ?? "ES").GetAwaiter().GetResult();
+            if (args.FirstOrDefault() == "--live-prime-destinations")
+            {
+                CheckDecemberDestinations().GetAwaiter().GetResult();
+                return 0;
+            }
             var folder = Path.Combine(Path.GetTempPath(), "pfgc-test-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
             try
@@ -89,6 +94,20 @@ internal static class Program
         same.ConfirmedManually = true;
         ledger.Save(file);
         Check(Ledger.Load(file).Cycles.Last().ConfirmedManually, "manual confirmation survives restart");
+
+        var checkedCycle = ledger.Cycles.Last();
+        Check(checkedCycle.NeedsCheck(Mode.Manual, false), "ordinary check includes an unchecked offer");
+        checkedCycle.CheckedMode = Mode.Manual;
+        checkedCycle.LastOwnership = Ownership.Owned;
+        ledger.Save(file);
+        var afterRestart = Ledger.Load(file).Cycles.Last();
+        Check(!afterRestart.NeedsCheck(Mode.Manual, false) && afterRestart.LastOwnership == Ownership.Owned,
+            "ordinary check skips a reviewed offer and preserves its result after restart");
+        Check(afterRestart.NeedsCheck(Mode.Manual, true), "check all revisits an already reviewed offer");
+        Check(afterRestart.NeedsCheck(Mode.Automatic, false), "switching to automatic mode permits the first automatic review");
+        afterRestart.InvalidateCheck();
+        Check(afterRestart.NeedsCheck(Mode.Manual, false) && afterRestart.LastOwnership == Ownership.Unknown,
+            "relinking a store invalidates its previous check and ownership result");
     }
 
     private static void Parsers()
@@ -144,7 +163,7 @@ internal static class Program
         Check(plugin.GetSettingsView(false) != null && settings.VerifySettings(out _), "packaged settings instantiate");
         settings.CancelEdit();
         Check(plugin.GetSidebarItems().Single().Opened() is System.Windows.Controls.UserControl, "packaged sidebar instantiates");
-        Check(plugin.GetMainMenuItems(null).Count() == 1, "manual check is registered");
+        Check(plugin.GetMainMenuItems(null).Count() == 2, "both manual check commands are registered");
         plugin.OnApplicationStopped(new OnApplicationStoppedEventArgs());
     }
 
@@ -166,6 +185,45 @@ internal static class Program
             "Prime distinguishes delivery from GOG redemption and normalizes claim link");
         var direct = snapshot.Offers.Last();
         Check(direct.Destination == Destination.AmazonGames && direct.Url == PrimeFeed.Home, "Prime rejects third-party claim links");
+        var gog = JObject.Parse(@"{'pages':1,'products':[
+            {'id':'10','title':'Example','slug':'example','productType':'game'},
+            {'id':'11','title':'Example Deluxe Edition','slug':'example_deluxe','productType':'pack'}]}");
+        Check(PrimeTarget.GogId(gog, "Example™", null) == 10, "GOG matches one exact title without borrowing the deluxe edition");
+        Check(PrimeTarget.GogId(gog, "Unrelated", "example_deluxe") == 11, "GOG accepts the exact official product slug");
+        ((JArray)gog["products"]).Add(JObject.Parse("{'id':'12','title':'Example','slug':'example-other','productType':'game'}"));
+        Check(PrimeTarget.GogId(gog, "Example", null) == 0, "ambiguous GOG titles remain unverified");
+        Check(PrimeTarget.ProductLink("https://gog.com/en/game/example?promo=test")?.Url ==
+            "https://www.gog.com/en/game/example", "partner product links are canonical and omit tracking");
+        Check(PrimeTarget.ProductLink("https://www.gog.com.example.net/en/game/example") == null &&
+            PrimeTarget.ProductLink("https://www.gog.com/en/redeem") == null, "spoofed stores and generic redemption links are rejected");
+        Check(PrimeTarget.UniqueProduct(JArray.Parse(@"['https://www.gog.com/en/game/a','https://www.gog.com/en/game/b']"),
+            Destination.Gog) == null, "multiple partner links require disambiguation");
+        Check(PrimeTarget.EpicCandidate(new Offer { Url = "https://luna.amazon.com/claims/my-game-egs/dp/AAA" }) ==
+            "https://store.epicgames.com/p/my-game", "Luna Epic suffix produces a candidate for storefront confirmation");
+        var targetRoutes = new[]
+        {
+            new { Title = "CLeM", Slug = "clem-d637c0" },
+            new { Title = "Bloodshed", Slug = "bloodshed-849737" },
+            new { Title = "Radiolight", Slug = "radiolight-2c8925" },
+            new { Title = "Warhammer 40,000: Space Marine – Master Crafted Edition", Slug = "warhammer-40000-space-marine-master-crafted-edition" }
+        };
+        foreach (var route in targetRoutes)
+            Check(PrimeTarget.EpicCandidate(new Offer { Title = route.Title, Url = PrimeFeed.Home }) ==
+                "https://store.epicgames.com/p/" + route.Slug, "uses the canonical Epic product page for " + route.Title);
+        json.SelectToken("data.games.items[0].assets")["externalClaimLink"] =
+            "https://luna.amazon.com/claims/bloodshed-epic/dp/amzn1.pg.item.8082fced-7c83-4d27-a959-3e9cea09feed/details?ingress=amzn";
+        var dotted = PrimeFeed.Parse(json, Day).Offers.First();
+        Check(dotted.Destination == Destination.Epic && dotted.Url.EndsWith("/amzn1.pg.item.8082fced-7c83-4d27-a959-3e9cea09feed"),
+            "Luna product identifiers with dots preserve the claim page and destination");
+        var known = PrimeAnnouncements.Parse("<ul><li>Clem (November 19, Epic Games Store)</li>" +
+            "<li>WarBreeds (October 8, GOG Code)</li></ul>");
+        var missing = new[]
+        {
+            new Cycle { Store = Store.Prime, Offer = Offer("CLeM") },
+            new Cycle { Store = Store.Prime, Offer = Offer("WarBreeds") }
+        };
+        Check(PrimeAnnouncements.Apply(missing, known) && missing[0].Offer.Destination == Destination.Epic &&
+            missing[1].Offer.Destination == Destination.Gog, "official announcements restore missing destinations in saved offers");
         ((JObject)json.SelectToken("data.currentUser"))["isSignedIn"] = false;
         var rejected = false;
         try { PrimeFeed.Parse(json, Day); }
@@ -223,6 +281,31 @@ internal static class Program
                 }
             }));
             return results.All(x => x) ? 0 : 1;
+        }
+    }
+
+    private static async Task CheckDecemberDestinations()
+    {
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+        using (var http = new HttpClient(new HttpClientHandler
+        {
+            AutomaticDecompression = DecompressionMethods.Deflate | DecompressionMethods.GZip,
+            UseCookies = false
+        }) { Timeout = TimeSpan.FromSeconds(10) })
+        {
+            var titles = new[]
+            {
+                "Bloodshed", "Radiolight", "WarBreeds", "Warhammer 40,000: Space Marine - Master Crafted Edition",
+                "Werewolf: The Apocalypse - Earthblood", "CLeM", "Jurassic World Evolution 2"
+            };
+            var cycles = titles.Select(title => new Cycle { Store = Store.Prime,
+                Offer = Offer(title, null, Day.AddDays(40)) }).ToList();
+            await PrimeAnnouncements.FillMissing(http, cycles, Day, CancellationToken.None);
+            foreach (var cycle in cycles)
+            {
+                var expected = cycle.Offer.Title == "WarBreeds" ? Destination.Gog : Destination.Epic;
+                Check(cycle.Offer.Destination == expected, cycle.Offer.Title + " → " + cycle.Offer.Destination);
+            }
         }
     }
 

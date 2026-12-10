@@ -10,6 +10,7 @@ namespace PlayniteFreeGameClaimer
     internal enum Store { Epic, Steam, Gog, Prime, IndieGala }
     internal enum Category { Game, Dlc }
     internal enum Mode { Disabled, Manual, Automatic }
+    internal enum Ownership { Unknown, Owned, Available }
 
     internal sealed class Offer
     {
@@ -23,6 +24,7 @@ namespace PlayniteFreeGameClaimer
         public int SteamPackage { get; set; }
         public long GogProduct { get; set; }
         public Destination Destination { get; set; }
+        public string TargetProductUrl { get; set; }
         public bool DeliveryClaimed { get; set; }
         public bool DeliveryCanClaim { get; set; }
     }
@@ -46,6 +48,16 @@ namespace PlayniteFreeGameClaimer
         public bool RequestedIndieClaim { get; set; }
         public bool RequestedGogClaim { get; set; }
         public bool OtherStoreClaimed { get; set; }
+        public Mode? CheckedMode { get; set; }
+        public Ownership LastOwnership { get; set; }
+
+        public bool NeedsCheck(Mode mode, bool checkAll) => checkAll || CheckedMode != mode;
+
+        public void InvalidateCheck()
+        {
+            CheckedMode = null;
+            LastOwnership = Ownership.Unknown;
+        }
     }
 
     internal sealed class Ledger
@@ -75,6 +87,20 @@ namespace PlayniteFreeGameClaimer
                 // Preserve announced boundaries if a later payload omits them.
                 offer.Start = offer.Start ?? cycle.Offer?.Start;
                 offer.End = offer.End ?? cycle.Offer?.End;
+                if (store == Store.Prime && cycle.Offer != null)
+                {
+                    if (offer.Destination == Destination.Unknown) offer.Destination = cycle.Offer.Destination;
+                    if (offer.Destination == cycle.Offer.Destination)
+                    {
+                        offer.TargetProductUrl = offer.TargetProductUrl ?? cycle.Offer.TargetProductUrl;
+                        if (offer.Destination == Destination.Gog && offer.TargetProductUrl == cycle.Offer.TargetProductUrl &&
+                            offer.Title == cycle.Offer.Title) offer.GogProduct = cycle.Offer.GogProduct;
+                    }
+                    if (offer.Destination != cycle.Offer.Destination ||
+                        !string.Equals(offer.TargetProductUrl, cycle.Offer.TargetProductUrl, StringComparison.Ordinal))
+                        cycle.InvalidateCheck();
+                }
+                if (cycle.Offer != null && cycle.Market != market) cycle.InvalidateCheck();
                 if (offer.Start.HasValue && offer.End > now) cycle.Closed = null;
                 cycle.Offer = offer;
                 cycle.Market = market;

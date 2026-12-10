@@ -13,7 +13,7 @@ namespace PlayniteFreeGameClaimer
     {
         private readonly DataGrid grid;
         private readonly TextBlock status;
-        private readonly Button refresh, confirm, link, login, saveCode, copyCode, redeem, confirmCode;
+        private readonly Button refresh, refreshAll, confirm, link, login, saveCode, copyCode, redeem, confirmCode, linkTarget;
         private readonly ComboBox filter;
         private readonly ComboBox accounts;
         private readonly CheckBox hideOwned;
@@ -28,6 +28,7 @@ namespace PlayniteFreeGameClaimer
             public string Title => Cycle.Offer.Title;
             public string Store => Shop(Cycle.Store);
             public string Destination { get; set; }
+            public string Ownership { get; set; }
             public string Type => Cycle.Offer.Category == Category.Dlc ? "DLC" : T("Juego", "Game");
             public string State { get; set; }
             public string Start => Cycle.Offer.Start?.ToLocalTime().ToString("g") ?? "—";
@@ -43,7 +44,8 @@ namespace PlayniteFreeGameClaimer
             DockPanel.SetDock(toolbar, Dock.Top);
             layout.Children.Add(toolbar);
 
-            refresh = Button(toolbar, T("Comprobar ahora", "Check now"), async () => await plugin.Run());
+            refresh = Button(toolbar, T("Comprobar", "Check"), async () => await plugin.Run());
+            refreshAll = Button(toolbar, T("Comprobar todos", "Check all"), async () => await plugin.Run(checkAll: true));
             Button(toolbar, T("Ajustes", "Settings"), plugin.OpenSettings);
             Button(toolbar, T("Abrir en tienda", "Open store offer"), () =>
             {
@@ -58,6 +60,7 @@ namespace PlayniteFreeGameClaimer
                 Margin = new Thickness(0, 3, 5, 3), MinWidth = 100 };
             toolbar.Children.Add(accounts);
             login = Button(toolbar, T("Abrir cuenta", "Open account"), async () => await plugin.OpenAccount((Store)accounts.SelectedIndex));
+            linkTarget = Button(toolbar, T("Vincular ficha de destino", "Link destination product"), async () => await EnterTarget());
             saveCode = Button(toolbar, T("Guardar código", "Save code"), EnterCode);
             copyCode = Button(toolbar, T("Copiar código", "Copy code"), () => { if (grid.SelectedItem is Row row) plugin.CopyCode(row.Cycle); });
             redeem = Button(toolbar, T("Abrir canje", "Open redemption"), () => { if (grid.SelectedItem is Row row) plugin.Redeem(row.Cycle); });
@@ -79,6 +82,7 @@ namespace PlayniteFreeGameClaimer
             Column(T("Oferta", "Offer"), nameof(Row.Title), true);
             Column(T("Tienda", "Store"), nameof(Row.Store));
             Column(T("Destino", "Destination"), nameof(Row.Destination));
+            Column(T("Propiedad", "Ownership"), nameof(Row.Ownership));
             Column(T("Categoría", "Category"), nameof(Row.Type));
             Column(T("Estado", "Status"), nameof(Row.State));
             Column(T("Inicio", "Starts"), nameof(Row.Start));
@@ -92,7 +96,7 @@ namespace PlayniteFreeGameClaimer
             ledger = history;
             settings = preferences;
             busy = running;
-            refresh.IsEnabled = !busy;
+            refresh.IsEnabled = refreshAll.IsEnabled = !busy;
             link.IsEnabled = login.IsEnabled = !busy && history != null;
             var session = history?.SteamPaused == true ? T("Steam · sesión en pausa", "Steam · session paused") :
                 history?.SteamAccount != null ? T("Steam · cuenta vinculada", "Steam · account linked") :
@@ -142,7 +146,14 @@ namespace PlayniteFreeGameClaimer
                 else if (plugin.IsAvailable(cycle)) state = T("Disponible para reclamar", "Available to claim");
                 else state = T("Propiedad sin verificar", "Ownership unverified");
 
-                rows.Add(new Row { Cycle = cycle, State = state, Destination = Target(cycle.Offer.Destination) });
+                rows.Add(new Row
+                {
+                    Cycle = cycle, State = state,
+                    Destination = cycle.Store == Store.Prime ? Target(cycle.Offer.Destination) : Shop(cycle.Store),
+                    Ownership = owned || acquired ? T("En propiedad", "Owned") :
+                        plugin.IsAvailable(cycle) ? T("Sin licencia en la cuenta", "Not owned by account") :
+                        T("Sin verificar", "Unverified")
+                });
             }
             var ordered = rows.OrderBy(r => r.Cycle.Closed.HasValue || r.Cycle.Offer.End <= now)
                 .ThenByDescending(r => r.Cycle.Closed ?? r.Cycle.Offer.Start ?? DateTimeOffset.MaxValue)
@@ -161,7 +172,7 @@ namespace PlayniteFreeGameClaimer
                 case Destination.Gog: return "GOG";
                 case Destination.Microsoft: return "Microsoft Store";
                 case Destination.Legacy: return "Legacy Games";
-                default: return "—";
+                default: return T("Por identificar en Luna", "Check destination on Luna");
             }
         }
 
@@ -176,6 +187,28 @@ namespace PlayniteFreeGameClaimer
             copyCode.IsEnabled = !busy && hasCode;
             confirmCode.IsEnabled = !busy && hasCode;
             redeem.IsEnabled = !busy && amazon;
+            linkTarget.IsEnabled = !busy && amazon && cycle.Offer.Destination != Destination.AmazonGames;
+        }
+
+        private async System.Threading.Tasks.Task EnterTarget()
+        {
+            if (!(grid.SelectedItem is Row row)) return;
+            var panel = new StackPanel { Margin = new Thickness(16), MinWidth = 390 };
+            var input = new TextBox { Margin = new Thickness(0, 4, 0, 8) };
+            panel.Children.Add(new Label { Content = T("URL de la ficha oficial del juego", "Official product page URL"), Target = input });
+            panel.Children.Add(input);
+            var dialog = new Window
+            {
+                Title = T("Vincular ficha de destino", "Link destination product"),
+                Content = panel, SizeToContent = SizeToContent.WidthAndHeight,
+                Owner = Window.GetWindow(this), WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+            Button(panel, T("Comprobar", "Check"), () =>
+            {
+                if (!string.IsNullOrWhiteSpace(input.Text)) dialog.DialogResult = true;
+            }).IsDefault = true;
+            input.Focus();
+            if (dialog.ShowDialog() == true) await plugin.LinkPrimeTarget(row.Cycle, input.Text.Trim());
         }
 
         private void EnterCode()
