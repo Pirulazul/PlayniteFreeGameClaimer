@@ -3,6 +3,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using Playnite.SDK;
@@ -80,9 +82,13 @@ namespace PlayniteFreeGameClaimer
 
         public UserControl View()
         {
-            view = new SettingsView(Current);
+            view = new SettingsView(Current, plugin);
+            plugin.Render();
             return view;
         }
+
+        public void Refresh(Dictionary<Store, string> checks, bool enabled, string message) =>
+            view?.Refresh(checks, enabled, message);
 
         public void BeginEdit() { }
         public void CancelEdit() { view = null; }
@@ -111,17 +117,20 @@ namespace PlayniteFreeGameClaimer
 
     internal sealed class SettingsView : UserControl
     {
+        private readonly TextBlock feedback = Text();
         private readonly CheckBox startup, periodic, sync, syncOther;
         private readonly TextBox hours, country;
         private readonly Dictionary<Store, StoreFields> stores = new Dictionary<Store, StoreFields>();
 
         private sealed class StoreFields
         {
+            public WrapPanel Actions;
+            public TextBlock LastCheck;
             public ComboBox Mode;
             public CheckBox Games, Dlc, Upcoming;
         }
 
-        public SettingsView(Preferences settings)
+        public SettingsView(Preferences settings, Claimer plugin)
         {
             var panel = new StackPanel { Margin = new Thickness(12) };
             Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -134,13 +143,61 @@ namespace PlayniteFreeGameClaimer
             syncOther = Check(panel, Labels.T("Añadir a la biblioteca local los juegos confirmados automáticamente en otras tiendas",
                 "Add automatically confirmed games from other stores to the local library"), settings.SyncOtherStores);
 
+            panel.Children.Add(feedback);
             foreach (var entry in settings.Stores.OrderBy(e => e.Key))
             {
                 var store = entry.Key;
                 var options = entry.Value;
-                var heading = new TextBlock { Text = Labels.Shop(store), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 4) };
-                heading.SetResourceReference(StyleProperty, "BaseTextBlockStyle");
-                panel.Children.Add(heading);
+                var heading = Text();
+                heading.Text = Labels.Shop(store);
+                heading.FontWeight = FontWeights.SemiBold;
+                var body = new StackPanel { Margin = new Thickness(22, 4, 0, 4) };
+                var section = new Expander
+                {
+                    Header = heading, Content = body, Margin = new Thickness(0, 10, 0, 0),
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch, IsExpanded = false
+                };
+                panel.Children.Add(section);
+
+                var session = Text();
+                var lastCheck = Text();
+                var actions = new WrapPanel { Margin = new Thickness(0, 4, 0, 6) };
+                body.Children.Add(session);
+                body.Children.Add(lastCheck);
+                body.Children.Add(actions);
+                CancellationTokenSource pending = null;
+                async Task UpdateSession()
+                {
+                    pending?.Cancel();
+                    if (!section.IsExpanded) return;
+                    using (var request = new CancellationTokenSource())
+                    {
+                        pending = request;
+                        session.Text = Labels.T("Comprobando sesión…", "Checking session…");
+                        var result = await plugin.AccountStatus(store, request.Token);
+                        if (pending == request) pending = null;
+                        if (!request.IsCancellationRequested) session.Text = result;
+                    }
+                }
+                section.Expanded += async (_, __) => await UpdateSession();
+                section.Collapsed += (_, __) => pending?.Cancel();
+                section.Unloaded += (_, __) => pending?.Cancel();
+                void AddAction(string label, Func<Task> command)
+                {
+                    var button = new Button { Content = label, Padding = new Thickness(8, 4, 8, 4),
+                        Margin = new Thickness(0, 2, 8, 2) };
+                    button.Click += async (_, __) =>
+                    {
+                        pending?.Cancel();
+                        await command();
+                        if (section.IsLoaded) await UpdateSession();
+                    };
+                    actions.Children.Add(button);
+                }
+                AddAction(Labels.T("Abrir cuenta", "Open account"), () => plugin.OpenAccount(store));
+                if (store == Store.Steam)
+                    AddAction(Labels.T("Vincular sesión de Steam", "Link Steam session"), () => plugin.LinkSteam(false));
+
                 var choices = new List<string>
                 {
                     Labels.T("Desactivado", "Disabled"),
@@ -149,14 +206,34 @@ namespace PlayniteFreeGameClaimer
                 if (store == Store.Steam || store == Store.Prime || store == Store.IndieGala || store == Store.Gog)
                     choices.Add(Labels.T("Reclamación automática (experimental)", "Automatic claim (experimental)"));
                 var mode = new ComboBox { ItemsSource = choices, SelectedIndex = Math.Min((int)options.Mode, choices.Count - 1) };
-                panel.Children.Add(mode);
+                body.Children.Add(mode);
                 stores.Add(store, new StoreFields
                 {
-                    Mode = mode,
-                    Games = Check(panel, Labels.T("Juegos para conservar", "Free-to-keep games"), options.Games),
-                    Dlc = Check(panel, Labels.T("Contenido descargable (DLC)", "Downloadable content (DLC)"), options.Dlc, store == Store.Epic || store == Store.Steam),
-                    Upcoming = Check(panel, Labels.T("Mostrar próximas promociones", "Show upcoming promotions"), options.Upcoming, store == Store.Epic)
+                    Actions = actions, LastCheck = lastCheck, Mode = mode,
+                    Games = Check(body, Labels.T("Juegos para conservar", "Free-to-keep games"), options.Games),
+                    Dlc = Check(body, Labels.T("Contenido descargable (DLC)", "Downloadable content (DLC)"), options.Dlc, store == Store.Epic || store == Store.Steam),
+                    Upcoming = Check(body, Labels.T("Mostrar próximas promociones", "Show upcoming promotions"), options.Upcoming, store == Store.Epic)
                 });
+            }
+        }
+
+        private static TextBlock Text()
+        {
+            var text = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 2) };
+            text.SetResourceReference(StyleProperty, "BaseTextBlockStyle");
+            return text;
+        }
+
+        public void Refresh(Dictionary<Store, string> checks, bool enabled, string message)
+        {
+            feedback.Text = message;
+            feedback.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+            foreach (var entry in stores)
+            {
+                entry.Value.Actions.IsEnabled = enabled;
+                entry.Value.LastCheck.Text = checks.TryGetValue(entry.Key, out var result)
+                    ? Labels.T("Última comprobación · ", "Last check · ") + result
+                    : Labels.T("Sin comprobaciones en esta sesión", "No checks this session");
             }
         }
 
@@ -198,4 +275,3 @@ namespace PlayniteFreeGameClaimer
         }
     }
 }
-

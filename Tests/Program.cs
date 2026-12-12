@@ -11,6 +11,7 @@ using System.Runtime.Remoting.Proxies;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 using Newtonsoft.Json.Linq;
 using Playnite.SDK;
@@ -242,13 +243,50 @@ internal static class Program
         settings.BeginEdit();
         var settingsView = plugin.GetSettingsView(false);
         Check(settingsView != null && settings.VerifySettings(out _), "packaged settings instantiate");
-        settings.CancelEdit();
         var sidebar = (System.Windows.Controls.UserControl)plugin.GetSidebarItems().Single().Opened();
         Check(sidebar != null, "packaged sidebar instantiates");
         var sidebarPanel = (System.Windows.Controls.DockPanel)sidebar.Content;
         var status = sidebarPanel.Children.OfType<System.Windows.Controls.TextBlock>().Single();
         var settingsPanel = (System.Windows.Controls.StackPanel)((System.Windows.Controls.ScrollViewer)settingsView.Content).Content;
-        var headings = settingsPanel.Children.OfType<System.Windows.Controls.TextBlock>().ToArray();
+        var bars = sidebarPanel.Children.OfType<WrapPanel>().ToArray();
+        Check(bars.Length == 2 && bars[0].Children.OfType<Button>().Count() == 7 &&
+            bars[0].Children.OfType<ComboBox>().Count() == 1 && bars[1].Children.Count == 3 &&
+            status.Visibility == Visibility.Collapsed, "two toolbar rows, one filter and no idle status");
+        var sections = settingsPanel.Children.OfType<Expander>().ToArray();
+        const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+        var checking = type.GetField("checking", instance);
+        var render = type.GetMethod("Render", instance);
+        var checks = (System.Collections.IDictionary)type.GetField("feedStatus", instance).GetValue(plugin);
+        checks.Add(Enum.Parse(type.Assembly.GetType("PlayniteFreeGameClaimer.Store"), "Steam"), "12/12/2026 18:45");
+        checking.SetValue(plugin, true);
+        render.Invoke(plugin, null);
+        Check(status.Visibility == Visibility.Visible &&
+            (status.Text == "Comprobando tiendas…" || status.Text == "Checking stores…"),
+            "only the active check message appears in the sidebar");
+        checking.SetValue(plugin, false);
+        render.Invoke(plugin, null);
+        Check(status.Visibility == Visibility.Collapsed && status.Text == "", "completed checks leave no status row");
+        var headings = sections.Select(section => (TextBlock)section.Header).ToArray();
+        foreach (var section in sections)
+        {
+            var body = (StackPanel)section.Content;
+            var buttons = body.Children.OfType<WrapPanel>().Single().Children.OfType<Button>().ToArray();
+            var steam = ((TextBlock)section.Header).Text == "Steam";
+            Check(body.Children.OfType<TextBlock>().Any(block => block.Text.Contains("18:45")) == steam,
+                "last check appears only under the matching store");
+            Check(!section.IsExpanded && buttons.Length == (steam ? 2 : 1) &&
+                body.Children.OfType<CheckBox>().Count() == 3 && body.Children.OfType<ComboBox>().Count() == 1 &&
+                body.Children.OfType<TextBlock>().Count() == 2, "collapsed store with account controls and options");
+            if (steam)
+            {
+                section.IsExpanded = true;
+                Check(body.Children.OfType<TextBlock>().All(block => !string.IsNullOrEmpty(block.Text)),
+                    "Steam shows link state and last check");
+                section.IsExpanded = false;
+            }
+        }
+        Check(settings.VerifySettings(out _), "settings remain valid after collapsing stores");
+        settings.CancelEdit();
         var themedText = headings.Concat(new[] { status }).ToArray();
         Check(headings.Length == 5 && themedText.All(block => block.FontSize == 16 &&
             block.Foreground == System.Windows.Media.Brushes.WhiteSmoke), "sidebar status and settings headings use dark theme typography");

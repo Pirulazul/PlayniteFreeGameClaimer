@@ -42,6 +42,7 @@ namespace PlayniteFreeGameClaimer
         private Ledger ledger;
         private OffersView view;
         private bool busy;
+        private bool checking;
         private bool started;
         private string message;
 
@@ -54,7 +55,7 @@ namespace PlayniteFreeGameClaimer
         public Claimer(IPlayniteAPI api) : base(api)
         {
             Properties = new GenericPluginProperties { HasSettings = true };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.7");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.8");
             Preferences saved = null;
             try { saved = LoadPluginSettings<Preferences>(); }
             catch (Exception) { message = T("Se usó la configuración predeterminada.", "Default settings were loaded."); }
@@ -189,7 +190,8 @@ namespace PlayniteFreeGameClaimer
             if (ledger == null) LoadHistory();
             if (ledger == null) { Render(); return; }
             busy = true;
-            message = T("Buscando ofertas…", "Checking for offers…");
+            checking = true;
+            message = null;
             Render();
             try
             {
@@ -208,6 +210,7 @@ namespace PlayniteFreeGameClaimer
                     {
                         if (result.Store != Store.Prime) feedStatus[result.Store] = T("Falló la consulta", "Check failed");
                         else await FillPrimeDestinations(DateTimeOffset.UtcNow);
+                        feedStatus[result.Store] += " · " + DateTime.Now.ToString("g");
                         continue;
                     }
 
@@ -262,6 +265,7 @@ namespace PlayniteFreeGameClaimer
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             finally
             {
+                checking = false;
                 busy = false;
                 if (!stop.IsCancellationRequested) CleanHistory();
                 Render();
@@ -548,7 +552,7 @@ namespace PlayniteFreeGameClaimer
                             InvalidateChecks(cycle.Store);
                             if (!SaveHistory()) throw new IOException();
                             PlayniteApi.Notifications.Add(new NotificationMessage(Id + ":session:" + cycle.Store,
-                                Shop(cycle.Store) + " · " + T("Revisa la sesión en Cuentas.", "Check the session under Accounts."), NotificationType.Info));
+                                Shop(cycle.Store) + " · " + T("Revisa la sesión en Ajustes.", "Check the session in Settings."), NotificationType.Info));
                             return;
                     }
                     cycle.CheckedMode = options.Mode;
@@ -573,19 +577,36 @@ namespace PlayniteFreeGameClaimer
                 cycle.InvalidateCheck();
         }
 
+        internal async Task<string> AccountStatus(Store store, CancellationToken token)
+        {
+            var linked = T("Cuenta vinculada", "Account linked");
+            var unlinked = T("Sin vincular", "Not linked");
+            var unknown = T("Sesión sin verificar", "Session unverified");
+            if (store == Store.Steam)
+                return ledger == null ? unknown : ledger.SteamPaused ? T("Sesión en pausa", "Session paused") :
+                    ledger.SteamAccount == null ? unlinked : linked;
+            using (var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, token))
+            {
+                try
+                {
+                    var state = await new StoreWeb(PlayniteApi.WebViews).Session(store, lifetime.Token);
+                    return state == "ready" ? linked : state == "login" ? unlinked : unknown;
+                }
+                catch (Exception) { return unknown; }
+            }
+        }
+
         internal async Task OpenAccount(Store store)
         {
             if (store == Store.Steam) { await LinkSteam(true); return; }
-            if (busy || ledger == null) return;
-            var address = store == Store.Prime ? PrimeFeed.Home :
-                store == Store.Epic ? "https://store.epicgames.com/" :
-                store == Store.Gog ? "https://www.gog.com/" : "https://freebies.indiegala.com/";
+            if (busy || ledger == null || stop.IsCancellationRequested) return;
+            message = null;
             busy = true;
             Render();
             var ready = false;
             try
             {
-                OpenWeb(address);
+                OpenWeb(StoreWeb.Home(store));
                 ledger.PausedWebStores.Remove(store);
                 InvalidateChecks(store);
                 ready = SaveHistory();
@@ -755,7 +776,11 @@ namespace PlayniteFreeGameClaimer
         }
 
         internal void OpenSettings() => PlayniteApi.MainView.OpenPluginSettings(Id);
-        internal void Render() => view?.Show(ledger, settings.Current, busy, message, feedStatus);
+        internal void Render()
+        {
+            view?.Show(ledger, settings.Current, busy, checking);
+            settings.Refresh(feedStatus, !busy && ledger != null && !stop.IsCancellationRequested, message);
+        }
     }
 }
 

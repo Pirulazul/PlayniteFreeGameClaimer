@@ -13,9 +13,8 @@ namespace PlayniteFreeGameClaimer
     {
         private readonly DataGrid grid;
         private readonly TextBlock status;
-        private readonly Button refresh, refreshAll, confirm, link, login, saveCode, copyCode, redeem, confirmCode, linkTarget;
+        private readonly Button refresh, refreshAll, confirm, saveCode, copyCode, redeem, confirmCode, linkTarget;
         private readonly ComboBox filter;
-        private readonly ComboBox accounts;
         private readonly CheckBox hideOwned;
         private readonly Claimer plugin;
         private Ledger ledger;
@@ -46,21 +45,10 @@ namespace PlayniteFreeGameClaimer
 
             refresh = Button(toolbar, T("Comprobar", "Check"), async () => await plugin.Run());
             refreshAll = Button(toolbar, T("Comprobar todos", "Check all"), async () => await plugin.Run(checkAll: true));
-            Button(toolbar, T("Ajustes", "Settings"), plugin.OpenSettings);
             Button(toolbar, T("Abrir en tienda", "Open store offer"), () =>
             {
                 if (grid.SelectedItem is Row row) plugin.OpenOffer(row.Cycle);
             });
-            confirm = Button(toolbar, T("Marcar / desmarcar reclamación", "Toggle claimed"), () =>
-            {
-                if (grid.SelectedItem is Row row) plugin.Confirm(row.Cycle);
-            });
-            link = Button(toolbar, T("Vincular sesión de Steam", "Link Steam session"), async () => await plugin.LinkSteam(false));
-            accounts = new ComboBox { ItemsSource = Enum.GetValues(typeof(Store)).Cast<Store>().Select(Shop), SelectedIndex = 0,
-                Margin = new Thickness(0, 3, 5, 3), MinWidth = 100 };
-            toolbar.Children.Add(accounts);
-            login = Button(toolbar, T("Abrir cuenta", "Open account"), async () => await plugin.OpenAccount((Store)accounts.SelectedIndex));
-            linkTarget = Button(toolbar, T("Vincular ficha de destino", "Link destination product"), async () => await EnterTarget());
             saveCode = Button(toolbar, T("Guardar código", "Save code"), EnterCode);
             copyCode = Button(toolbar, T("Copiar código", "Copy code"), () => { if (grid.SelectedItem is Row row) plugin.CopyCode(row.Cycle); });
             redeem = Button(toolbar, T("Abrir canje", "Open redemption"), () => { if (grid.SelectedItem is Row row) plugin.Redeem(row.Cycle); });
@@ -74,6 +62,16 @@ namespace PlayniteFreeGameClaimer
             hideOwned.Checked += (_, __) => Rows();
             hideOwned.Unchecked += (_, __) => Rows();
             toolbar.Children.Add(hideOwned);
+
+            var secondary = new WrapPanel();
+            DockPanel.SetDock(secondary, Dock.Top);
+            layout.Children.Add(secondary);
+            linkTarget = Button(secondary, T("Vincular ficha de destino", "Link destination product"), async () => await EnterTarget());
+            confirm = Button(secondary, T("Marcar / desmarcar reclamación", "Toggle claimed"), () =>
+            {
+                if (grid.SelectedItem is Row row) plugin.Confirm(row.Cycle);
+            });
+            Button(secondary, T("Ajustes", "Settings"), plugin.OpenSettings);
 
             status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 8) };
             status.SetResourceReference(StyleProperty, "BaseTextBlockStyle");
@@ -92,19 +90,14 @@ namespace PlayniteFreeGameClaimer
             grid.SelectionChanged += (_, __) => SelectionChanged();
         }
 
-        public void Show(Ledger history, Preferences preferences, bool running, string message, Dictionary<Store, string> checks)
+        public void Show(Ledger history, Preferences preferences, bool running, bool checking)
         {
             ledger = history;
             settings = preferences;
             busy = running;
             refresh.IsEnabled = refreshAll.IsEnabled = !busy;
-            link.IsEnabled = login.IsEnabled = !busy && history != null;
-            var session = history?.SteamPaused == true ? T("Steam · sesión en pausa", "Steam · session paused") :
-                history?.SteamAccount != null ? T("Steam · cuenta vinculada", "Steam · account linked") :
-                T("Steam · sin vincular", "Steam · unlinked");
-            status.Text = string.Join(Environment.NewLine, new[] { message, session }
-                .Concat(checks.Where(e => preferences.Stores[e.Key].Mode != Mode.Disabled)
-                .Select(p => Shop(p.Key) + " · " + p.Value)).Where(s => !string.IsNullOrEmpty(s)));
+            status.Text = checking ? T("Comprobando tiendas…", "Checking stores…") : "";
+            status.Visibility = checking ? Visibility.Visible : Visibility.Collapsed;
             Rows();
         }
 
@@ -238,4 +231,3 @@ namespace PlayniteFreeGameClaimer
         }
     }
 }
-

@@ -14,6 +14,57 @@ namespace PlayniteFreeGameClaimer
         private readonly IWebViewFactory factory;
         public StoreWeb(IWebViewFactory factory) { this.factory = factory; }
 
+        public static string Home(Store store)
+        {
+            switch (store)
+            {
+                case Store.Epic: return "https://store.epicgames.com/";
+                case Store.Gog: return "https://www.gog.com/";
+                case Store.Prime: return PrimeFeed.Home;
+                case Store.IndieGala: return "https://freebies.indiegala.com/";
+                default: throw new ArgumentOutOfRangeException(nameof(store));
+            }
+        }
+
+        // Only inspect sign-in indicators. Opening settings must never initiate a claim.
+        public async Task<string> Session(Store store, CancellationToken token)
+        {
+            var home = new Uri(Home(store));
+            string probe;
+            switch (store)
+            {
+                case Store.Gog:
+                    probe = @"
+const response = await fetch('/user/data/games', {cache:'no-store', headers:{Accept:'application/json'}});
+if (response.status === 401) return {state:'login'};
+if (response.ok && !response.redirected && Array.isArray((await response.json()).owned)) return {state:'ready'};
+return {};";
+                    break;
+                case Store.Epic:
+                    probe = @"
+const login = document.querySelector('egs-navigation')?.getAttribute('isloggedin');
+if (login === 'true' || login === 'false') return {state:login === 'true' ? 'ready' : 'login'};";
+                    break;
+                case Store.Prime:
+                    probe = @"
+if (document.querySelector('[data-a-target=sign-in-button]')) return {state:'login'};
+if (document.querySelector('[data-a-target=user-dropdown-first-name-text]')) return {state:'ready'};";
+                    break;
+                default:
+                    probe = @"
+const account = document.querySelector('.header-top-user');
+if (account?.querySelector('.header-top-notlogged')) return {state:'login'};
+if (account?.querySelector('a[href*=""logout""], .header-top-logged')) return {state:'ready'};";
+                    break;
+            }
+            var result = await Read(home.AbsoluteUri,
+                u => store == Store.Prime ? PrimeFeed.IsLuna(u.Host) : u.Host == home.Host,
+                "for (let i = 0; i < 20; i++) {" + probe + @"
+await new Promise(resolve => setTimeout(resolve, 250));
+} return {};", token);
+            return (string)result["state"];
+        }
+
         public async Task<JObject> Read(string url, Func<Uri, bool> allowed, string script, CancellationToken token)
         {
             using (var view = factory.CreateOffscreenView(new WebViewSettings { JavaScriptEnabled = true }))
