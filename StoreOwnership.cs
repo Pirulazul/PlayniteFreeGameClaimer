@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace PlayniteFreeGameClaimer
 {
@@ -39,25 +40,22 @@ namespace PlayniteFreeGameClaimer
             var route = epic.AbsolutePath.TrimEnd('/');
             var state = await web.Read(link.Url + "?lang=en-US",
                 u => u.Host == epic.Host && u.AbsolutePath.TrimEnd('/').EndsWith(route, StringComparison.Ordinal), @"
-const expected = " + JsonConvert.SerializeObject(expectedTitle) + @";
-const normalized = title => title.replace(/[™®]/g, '').normalize('NFKC').replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim().toUpperCase();
 for (let i = 0; i < 16; i++) {
     const login = document.querySelector('egs-navigation')?.getAttribute('isloggedin');
     if (login === 'false') return {state:'login'};
-    if (expected && !Array.from(document.querySelectorAll('h1')).some(h => normalized(h.textContent) === expected)) {
-        await new Promise(resolve => setTimeout(resolve, 250));
-        continue;
-    }
+    const headings = Array.from(document.querySelectorAll('h1'), h => h.textContent);
     for (const button of document.querySelectorAll('button[class*=""_sidebarBuyButton_""], [data-testid=""purchase-cta-button""]')) {
         const labels = [button.textContent, button.getAttribute('aria-label')].map(text =>
             (text || '').replace(/\s+/g, ' ').trim().toLowerCase());
         if (login === 'true' && button.getClientRects().length &&
             labels.some(label => /^(in (your )?library|en (tu|la) biblioteca|ya en (tu|la) biblioteca)$/.test(label)))
-            return {state:'owned'};
+            return {state:'owned', headings};
     }
     await new Promise(resolve => setTimeout(resolve, 250));
 }
 return {};", token);
+            if ((string)state["state"] == "owned" && expectedTitle != null &&
+                !PrimeTarget.MatchesTitle(expectedTitle, state["headings"] as JArray)) return null;
             return (string)state["state"];
         }
 
@@ -69,20 +67,18 @@ return {};", token);
             var productId = product.Segments.Last().Trim('/');
             var state = await web.Read(product.AbsoluteUri, u => PrimeTarget.ProductLink(u.AbsoluteUri)?.Destination == Destination.Microsoft &&
                 string.Equals(u.Segments.Last().Trim('/'), productId, StringComparison.OrdinalIgnoreCase), @"
-const expected = " + JsonConvert.SerializeObject(PrimeTarget.NormalizeTitle(title)) + @";
-const normalized = text => text.replace(/[™®]/g, '').normalize('NFKC').replace(/\s+/g, ' ').trim().toUpperCase();
 for (let i = 0; i < 16; i++) {
     const main = document.querySelector('main');
-    if (main && Array.from(main.querySelectorAll('h1')).some(h => normalized(h.textContent) === expected)) {
+    if (main && main.querySelector('h1')) {
         const ctas = main.querySelectorAll('button, [role=button], [role=status]');
         if (Array.from(ctas).some(el => el.getClientRects().length &&
             /^(you own this|you own this game|ya tienes este juego|ya es tuyo)$/i.test((el.getAttribute('aria-label') || el.textContent).trim())))
-            return {state:'owned'};
+            return {state:'owned', headings:Array.from(main.querySelectorAll('h1'), h => h.textContent)};
     }
     await new Promise(resolve => setTimeout(resolve, 250));
 }
 return {};", token);
-            return (string)state["state"];
+            return PrimeTarget.MatchesTitle(title, state["headings"] as JArray) ? (string)state["state"] : null;
         }
 
         public async Task<string> Gog(long product, bool acquire, CancellationToken token)
@@ -134,8 +130,15 @@ return Array.isArray(verify.owned) && verify.owned.includes(id) ? {state:'claime
             var endpoint = "/developers/ajax/add-to-library/" + product.ToString("D") + "/" + slug + "/freebies";
             var state = await web.Read(url.AbsoluteUri, u => u.Host == url.Host && u.AbsolutePath.Trim('/') == slug, @"
 const account = document.querySelector('.header-top-user');
-if (!account) return {};
-if (account.querySelector('.header-top-notlogged')) return {state:'login'};
+const signedIn = typeof userIsLogged === 'boolean' ? userIsLogged : null;
+if (signedIn === false || account?.querySelector('.header-top-notlogged')) return {state:'login'};
+if (!account && signedIn !== true) return {};
+const block = document.querySelector('.developer-product-download');
+const text = (block?.innerText || block?.textContent || '').replace(/\s+/g,' ').trim();
+const inLibrary = /\b(?:already (?:in|added to|present in)|(?:has been |successfully )?added to|in your|go to your|view in your) (?:your |the )?library\b/i.test(text);
+const download = block?.querySelector('.developer-product-download-info-box a[href*=""/download/""], a[download]');
+if (signedIn === true && (inLibrary || download || block?.querySelector('button.developer-product-download-button-success')))
+    return {state:'owned'};
 const inferred = Array.from(document.querySelectorAll('button, a')).some(button =>
     button.getClientRects().length && /^(already in (your )?library|in your library)$/i.test(button.textContent.trim()));
 if (inferred) return {state:'owned'};

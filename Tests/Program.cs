@@ -54,6 +54,7 @@ internal static class Program
                 Cycles(Path.Combine(folder, "ledger.json"));
                 HistoryRetention(Path.Combine(folder, "retention.json"));
                 Parsers();
+                CheckIndieLibrary();
                 Prime(Path.Combine(folder, "prime.json"));
                 if (args.Length != 0) Package(args[0], folder);
             }
@@ -200,6 +201,30 @@ internal static class Program
         Check(indie.Complete && indie.Offers.Single().Url == "https://freebies.indiegala.com/example", "IndieGala validates UUID and product URL");
     }
 
+    private static void CheckIndieLibrary()
+    {
+        var id = Guid.NewGuid().ToString();
+        var offer = new Offer { Id = id, Title = "Example", Url = "https://freebies.indiegala.com/example" };
+        var cycle = new Cycle { Store = Store.IndieGala, Offer = offer, RequestedIndieClaim = true, CheckedMode = Mode.Automatic };
+        Check(IndieGalaLibrary.Parse(new JObject()) == null &&
+            IndieGalaLibrary.Parse(JObject.Parse("{'products':[null,'invalid']}")) == null,
+            "unavailable or malformed IndieGala library is not an empty library");
+        var empty = IndieGalaLibrary.Parse(new JObject { ["products"] = new JArray() });
+        Check(empty != null && !empty.Confirm(cycle, Mode.Manual) && cycle.LastOwnership == Ownership.Unknown,
+            "empty collection does not infer a missing license");
+        var library = IndieGalaLibrary.Parse(new JObject { ["products"] = new JArray(id.ToUpperInvariant(), id) });
+        Check(!cycle.NeedsCheck(Mode.Automatic, false) && library.Confirm(cycle, Mode.Automatic) &&
+            cycle.LastOwnership == Ownership.Owned && cycle.RequestedIndieClaim && !cycle.OtherStoreClaimed,
+            "web library confirms an earlier IndieGala attempt without repeating it");
+        cycle.Store = Store.Steam;
+        Check(!library.Confirm(cycle, Mode.Manual), "IndieGala web ownership does not affect Steam");
+        cycle.Store = Store.IndieGala;
+        cycle.Offer.Id = Guid.NewGuid().ToString();
+        cycle.InvalidateCheck();
+        Check(!library.Confirm(cycle, Mode.Manual) && cycle.LastOwnership == Ownership.Unknown,
+            "a different product ID with the same title is not marked owned");
+    }
+
     private static void Package(string path, string folder)
     {
         var dll = Path.Combine(folder, "PlayniteFreeGameClaimer.dll");
@@ -333,18 +358,33 @@ internal static class Program
             PrimeTarget.ProductLink("https://www.gog.com/en/redeem") == null, "spoofed stores and generic redemption links are rejected");
         Check(PrimeTarget.UniqueProduct(JArray.Parse(@"['https://www.gog.com/en/game/a','https://www.gog.com/en/game/b']"),
             Destination.Gog) == null, "multiple partner links require disambiguation");
-        Check(PrimeTarget.EpicCandidate(new Offer { Url = "https://luna.amazon.com/claims/my-game-egs/dp/AAA" }) ==
-            "https://store.epicgames.com/p/my-game", "Luna Epic suffix produces a candidate for storefront confirmation");
-        var targetRoutes = new[]
+        Check(PrimeTarget.NormalizeTitle("King’s Quest: Chapter 2!") == PrimeTarget.NormalizeTitle("KINGS QUEST—chapter 2"),
+            "case, apostrophes, punctuation and compact dashes are normalized");
+        Check(PrimeTarget.NormalizeTitle("Warhammer 40,000: Space Marine™") == PrimeTarget.NormalizeTitle("Warhammer 40000 - Space Marine"),
+            "thousands separators preserve the number");
+        Check(!PrimeTarget.MatchesTitle("!!!", new JArray("-")) &&
+            !PrimeTarget.MatchesTitle("Example", new JArray("Example: Deluxe Edition", "Example 2")),
+            "empty keys, editions and sequels do not match");
+        var cards = JArray.Parse(@"[
+            {'titles':['ABRISS - build to destroy'], 'url':'https://store.epicgames.com/en-US/p/abriss-build-to-destroy-a12a7a'},
+            {'titles':['Abriss: Build to Destroy Demo'], 'url':'https://store.epicgames.com/p/demo'},
+            {'titles':['Abriss: Build to Destroy'], 'url':'https://store.epicgames.com.example.org/p/other'}]");
+        var abriss = new Cycle
         {
-            new { Title = "CLeM", Slug = "clem-d637c0" },
-            new { Title = "Bloodshed", Slug = "bloodshed-849737" },
-            new { Title = "Radiolight", Slug = "radiolight-2c8925" },
-            new { Title = "Warhammer 40,000: Space Marine – Master Crafted Edition", Slug = "warhammer-40000-space-marine-master-crafted-edition" }
+            Store = Store.Prime, CheckedMode = Mode.Manual,
+            Offer = new Offer { Title = "Abriss: Build to Destroy", Destination = Destination.Epic, DeliveryClaimed = true }
         };
-        foreach (var route in targetRoutes)
-            Check(PrimeTarget.EpicCandidate(new Offer { Title = route.Title, Url = PrimeFeed.Home }) ==
-                "https://store.epicgames.com/p/" + route.Slug, "uses the canonical Epic product page for " + route.Title);
+        Check(abriss.NeedsCheck(Mode.Manual, false), "previously checked Prime delivery without a link gets a new search");
+        abriss.EpicSearchAttempted = true;
+        Check(!abriss.NeedsCheck(Mode.Manual, false) && abriss.NeedsCheck(Mode.Manual, true),
+            "only Check all repeats an inconclusive search in the same mode");
+        Check(PrimeTarget.UniqueEpicPage(abriss.Offer.Title, cards) == "https://store.epicgames.com/p/abriss-build-to-destroy-a12a7a" &&
+            abriss.LastOwnership == Ownership.Unknown, "ABRISS resolves by title without inferring ownership");
+        cards.Add(JObject.Parse("{'titles':['ABRISS Build to Destroy'], 'url':'https://store.epicgames.com/p/second'}"));
+        Check(PrimeTarget.UniqueEpicPage(abriss.Offer.Title, cards) == null, "ambiguous Epic results are rejected");
+        Check(PrimeTarget.UniqueEpicPage("New: Game", JArray.Parse(
+            "[{'titles':['NEW - game'], 'url':'https://store.epicgames.com/p/unknown-123456'}]")) ==
+            "https://store.epicgames.com/p/unknown-123456", "unknown games need no predefined slug");
         json.SelectToken("data.games.items[0].assets")["externalClaimLink"] =
             "https://luna.amazon.com/claims/bloodshed-epic/dp/amzn1.pg.item.8082fced-7c83-4d27-a959-3e9cea09feed/details?ingress=amzn";
         var dotted = PrimeFeed.Parse(json, Day).Offers.First();

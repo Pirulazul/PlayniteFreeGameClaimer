@@ -50,12 +50,15 @@ if (login === 'true' || login === 'false') return {state:login === 'true' ? 'rea
 if (document.querySelector('[data-a-target=sign-in-button]')) return {state:'login'};
 if (document.querySelector('[data-a-target=user-dropdown-first-name-text]')) return {state:'ready'};";
                     break;
-                default:
+                case Store.IndieGala:
+                    // The Freebies page declares a global const, not a window property.
                     probe = @"
+if (typeof userIsLogged === 'boolean') return {state:userIsLogged ? 'ready' : 'login'};
 const account = document.querySelector('.header-top-user');
 if (account?.querySelector('.header-top-notlogged')) return {state:'login'};
 if (account?.querySelector('a[href*=""logout""], .header-top-logged')) return {state:'ready'};";
                     break;
+                default: throw new ArgumentOutOfRangeException(nameof(store));
             }
             var result = await Read(home.AbsoluteUri,
                 u => store == Store.Prime ? PrimeFeed.IsLuna(u.Host) : u.Host == home.Host,

@@ -51,7 +51,11 @@ namespace PlayniteFreeGameClaimer
         public Mode? CheckedMode { get; set; }
         public Ownership LastOwnership { get; set; }
 
-        public bool NeedsCheck(Mode mode, bool checkAll) => checkAll || CheckedMode != mode;
+        public bool EpicSearchAttempted { get; set; }
+
+        public bool NeedsCheck(Mode mode, bool checkAll) => checkAll || CheckedMode != mode ||
+            (Store == Store.Prime && Offer?.Destination == Destination.Epic && Offer.DeliveryClaimed &&
+             LastOwnership == Ownership.Unknown && string.IsNullOrEmpty(Offer.TargetProductUrl) && !EpicSearchAttempted);
 
         public void InvalidateCheck()
         {

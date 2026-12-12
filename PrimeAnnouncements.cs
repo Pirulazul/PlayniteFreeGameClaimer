@@ -64,7 +64,9 @@ namespace PlayniteFreeGameClaimer
             var changed = false;
             foreach (var cycle in cycles.Where(c => c.Store == Store.Prime && c.Offer.Destination == Destination.Unknown))
             {
-                var matches = destinations[TitleKey(cycle.Offer.Title)].Distinct().ToArray();
+                var key = TitleKey(cycle.Offer.Title);
+                if (key.Length == 0) continue;
+                var matches = destinations[key].Distinct().ToArray();
                 if (matches.Length != 1) continue;
                 cycle.Offer.Destination = matches[0];
                 cycle.InvalidateCheck();
@@ -73,7 +75,6 @@ namespace PlayniteFreeGameClaimer
             return changed;
         }
 
-        internal static string TitleKey(string title) =>
-            PrimeTarget.NormalizeTitle(title).Replace('–', '-').Replace('—', '-');
+        internal static string TitleKey(string title) => PrimeTarget.NormalizeTitle(title);
     }
 }

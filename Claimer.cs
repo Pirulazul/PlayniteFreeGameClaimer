@@ -55,7 +55,7 @@ namespace PlayniteFreeGameClaimer
         public Claimer(IPlayniteAPI api) : base(api)
         {
             Properties = new GenericPluginProperties { HasSettings = true };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.8");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.13");
             Preferences saved = null;
             try { saved = LoadPluginSettings<Preferences>(); }
             catch (Exception) { message = T("Se usó la configuración predeterminada.", "Default settings were loaded."); }
@@ -184,6 +184,22 @@ namespace PlayniteFreeGameClaimer
             return true;
         }
 
+        private async Task<IndieGalaLibrary> ReadIndieLibrary(List<Cycle> current)
+        {
+            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
+            {
+                deadline.CancelAfter(TimeSpan.FromSeconds(27));
+                try { return await IndieGalaLibrary.Read(new StoreWeb(PlayniteApi.WebViews), current, deadline.Token); }
+                catch (Exception error) when (!stop.IsCancellationRequested)
+                {
+                    feedStatus[Store.IndieGala] += error is TimeoutException || deadline.IsCancellationRequested
+                        ? T(" · biblioteca web sin respuesta", " · web library timed out")
+                        : T(" · error de lectura de Showcase", " · Showcase read error");
+                    return null;
+                }
+            }
+        }
+
         internal async Task Run(bool checkAll = false)
         {
             if (busy || stop.IsCancellationRequested) return;
@@ -225,18 +241,29 @@ namespace PlayniteFreeGameClaimer
 
                     var current = ledger.Cycles.Where(c => c.Store == result.Store && Ledger.Active(c, now) &&
                         snapshot.Offers.Contains(c.Offer) && options.Includes(c.Offer.Category)).ToList();
-                    if (result.Store == Store.Prime)
-                    {
-                        foreach (var cycle in current.Where(c => c.Offer.Destination == Destination.Epic &&
-                            string.IsNullOrEmpty(c.Offer.TargetProductUrl)))
-                        {
-                            var official = PrimeTarget.OfficialEpicPage(cycle.Offer.Title);
-                            if (official == null) continue;
-                            cycle.Offer.TargetProductUrl = official;
-                            cycle.InvalidateCheck();
-                        }
-                    }
                     var toCheck = current.Where(c => c.NeedsCheck(options.Mode, checkAll)).ToList();
+                    if (result.Store == Store.IndieGala && current.Count > 0)
+                    {
+                        var library = await ReadIndieLibrary(current);
+                        if (stop.IsCancellationRequested) return;
+                        if (library != null)
+                        {
+                            // Include earlier unresolved attempts, even on a partial check.
+                            foreach (var cycle in current)
+                            {
+                                if (library.Confirm(cycle, options.Mode)) toCheck.Remove(cycle);
+                            }
+                            var reason = library.Status;
+                            feedStatus[result.Store] += library.Count > 0 || reason == "read"
+                                ? T(" · coincidencias en Showcase: ", " · Showcase matches: ") + library.Count + "/" + current.Count
+                                : reason == "login" ? T(" · inicia sesión en www.indiegala.com", " · sign in at www.indiegala.com")
+                                : reason == "http403" ? T(" · acceso a biblioteca denegado (403)", " · library access denied (403)")
+                                : T(" · formato de biblioteca sin reconocer", " · unrecognized library response");
+                        }
+                        // Pending attempts only inspect the product page, never submit another claim.
+                        foreach (var cycle in current.Where(c => c.RequestedIndieClaim && !c.OtherStoreClaimed &&
+                            !c.ConfirmedManually && !IsOwned(c) && !toCheck.Contains(c))) toCheck.Add(cycle);
+                    }
                     if (result.Store == Store.Steam)
                         await ProcessSteam(toCheck, options);
                     else if (result.Store == Store.Prime)
@@ -244,6 +271,9 @@ namespace PlayniteFreeGameClaimer
                     else
                         await ProcessWebStore(toCheck, options);
                     if (stop.IsCancellationRequested) return;
+                    if (result.Store == Store.IndieGala && current.Count > 0)
+                        feedStatus[result.Store] += T(" · en propiedad: ", " · owned: ") +
+                            current.Count(c => IsOwned(c) || c.OtherStoreClaimed) + "/" + current.Count;
 
                     var notifications = ledger.MarkNotifications(result.Store, now, c => current.Contains(c) &&
                         !IsOwned(c) && !(c.Store == Store.Prime && c.Offer.DeliveryClaimed &&
@@ -451,6 +481,12 @@ namespace PlayniteFreeGameClaimer
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
             {
                 deadline.CancelAfter(TimeSpan.FromSeconds(20));
+                if (offer.Destination == Destination.Epic && string.IsNullOrEmpty(offer.TargetProductUrl))
+                {
+                    try { offer.TargetProductUrl = await target.FindEpicPage(offer.Title, deadline.Token); }
+                    catch (Exception) when (!stop.IsCancellationRequested) { }
+                    cycle.EpicSearchAttempted = true;
+                }
                 try { await target.Resolve(offer, deadline.Token); }
                 catch (Exception) when (!stop.IsCancellationRequested) { }
                 if (stop.IsCancellationRequested) return;
@@ -469,9 +505,8 @@ namespace PlayniteFreeGameClaimer
                     else if (offer.Destination == Destination.Epic)
                     {
                         var link = PrimeTarget.ProductLink(offer.TargetProductUrl);
-                        var url = link?.Destination == Destination.Epic ? link.Url : PrimeTarget.EpicCandidate(offer);
-                        if (url != null)
-                            RecordTargetOwnership(cycle, await ownership.Epic(url, PrimeAnnouncements.TitleKey(offer.Title), deadline.Token));
+                        if (link?.Destination == Destination.Epic)
+                            RecordTargetOwnership(cycle, await ownership.Epic(link.Url, offer.Title, deadline.Token));
                     }
                     else if (offer.Destination == Destination.Microsoft)
                         RecordTargetOwnership(cycle, await ownership.Microsoft(offer.TargetProductUrl, offer.Title, deadline.Token));

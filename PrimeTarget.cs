@@ -19,15 +19,6 @@ namespace PlayniteFreeGameClaimer
 
     internal sealed class PrimeTarget
     {
-        // Canonical Epic product pages, independently checked against their storefront titles.
-        private static readonly Dictionary<string, string> EpicProductSlugs = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["CLEM"] = "clem-d637c0",
-            ["BLOODSHED"] = "bloodshed-849737",
-            ["RADIOLIGHT"] = "radiolight-2c8925",
-            ["WARHAMMER 40,000: SPACE MARINE - MASTER CRAFTED EDITION"] = "warhammer-40000-space-marine-master-crafted-edition"
-        };
-
         private readonly StoreWeb web;
         private readonly HttpClient http;
 
@@ -136,6 +127,7 @@ return {links, labels};", token);
             var products = catalog["products"] as JArray ?? new JArray();
             if ((int?)catalog["pages"] > 1) return 0;
             var expected = NormalizeTitle(title);
+            if (slug == null && expected.Length == 0) return 0;
             var matches = products.Where(product => ((string)product["productType"] == "game" || (string)product["productType"] == "pack") &&
                 (slug == null ? NormalizeTitle((string)product["title"]) == expected :
                 string.Equals((string)product["slug"], slug, StringComparison.OrdinalIgnoreCase)))
@@ -144,23 +136,54 @@ return {links, labels};", token);
             return matches.Length == 1 ? matches[0] : 0;
         }
 
-        internal static string NormalizeTitle(string title) =>
-            Regex.Replace((title ?? "").Replace("™", "").Replace("®", "").Normalize(NormalizationForm.FormKC), @"\s+", " ")
-                .Trim().ToUpperInvariant();
-
-        internal static string EpicCandidate(Offer offer)
+        internal static string NormalizeTitle(string title)
         {
-            var official = OfficialEpicPage(offer.Title);
-            if (official != null) return official;
-            if (!Uri.TryCreate(offer.Url, UriKind.Absolute, out var url) || !PrimeFeed.IsLuna(url.Host)) return null;
-            var slug = Regex.Match(url.AbsolutePath, @"^/claims/([a-z0-9][a-z0-9-]*)-(?:epic|egs)/dp/[^/]+$", RegexOptions.IgnoreCase);
-            if (slug.Success) return "https://store.epicgames.com/p/" + slug.Groups[1].Value.ToLowerInvariant();
-            var title = Regex.Replace(NormalizeTitle(offer.Title).ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
-            return title.Length == 0 ? null : "https://store.epicgames.com/p/" + title;
+            var text = (title ?? "").Replace("™", "").Replace("®", "").Normalize(NormalizationForm.FormKC);
+            // Keep word boundaries at separators, but join contractions and digit groups.
+            text = Regex.Replace(text, @"['’ʼ]|(?<=\d),(?=\d)", "");
+            return Regex.Replace(text, @"[\p{P}\s]+", " ").Trim().ToUpperInvariant();
         }
 
-        internal static string OfficialEpicPage(string title) =>
-            EpicProductSlugs.TryGetValue(PrimeAnnouncements.TitleKey(title), out var slug)
-                ? "https://store.epicgames.com/p/" + slug : null;
+        internal static bool MatchesTitle(string title, JArray headings)
+        {
+            var key = NormalizeTitle(title);
+            return key.Length > 0 && headings != null && headings.Any(h => NormalizeTitle((string)h) == key);
+        }
+
+        internal static string UniqueEpicPage(string title, JArray cards)
+        {
+            if (cards == null) return null;
+            var urls = cards.OfType<JObject>()
+                .Where(card => MatchesTitle(title, card["titles"] as JArray))
+                .Select(card => ProductLink((string)card["url"]))
+                .Where(link => link?.Destination == Destination.Epic)
+                .Select(link => link.Url).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            return urls.Length == 1 ? urls[0] : null;
+        }
+
+        public async Task<string> FindEpicPage(string title, CancellationToken token)
+        {
+            var query = NormalizeTitle(title);
+            if (query.Length == 0) return null;
+            var url = "https://store.epicgames.com/en-US/browse?q=" + Uri.EscapeDataString(query.ToLowerInvariant())
+                + "&sortBy=relevancy&sortDir=DESC&count=40";
+            var result = await web.Read(url, u => u.Host == "store.epicgames.com" &&
+                u.AbsolutePath.TrimEnd('/').EndsWith("/browse", StringComparison.Ordinal), @"
+for (let i = 0; i < 16; i++) {
+    const links = Array.from(document.querySelectorAll('main a[href*=""/p/""], main a[href*=""/bundles/""]'));
+    if (links.length) {
+        const cards = links.map(a => {
+            const titles = [a.getAttribute('aria-label'), a.title, ...(a.innerText || '').split('\n')];
+            for (const el of a.querySelectorAll('[data-testid=""offer-title""], h2, h3, img[alt]'))
+                titles.push(el.alt || el.textContent);
+            return {url:a.href, titles:titles.filter(Boolean)};
+        });
+        return {cards};
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+}
+return {};", token);
+            return UniqueEpicPage(title, result["cards"] as JArray);
+        }
     }
 }

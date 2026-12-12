@@ -1,4 +1,4 @@
-# Playnite Free Game Claimer 0.2.8
+# Playnite Free Game Claimer 0.2.13
 
 Complemento genérico para Playnite 10 Desktop. Interfaz en español o inglés. La actualización conserva el identificador de la extensión, los ajustes y el historial de la versión 0.1.0.
 
@@ -21,7 +21,7 @@ La segunda fila del panel reúne **Vincular ficha de destino**, **Marcar / desma
 
 **Comprobar** consulta los catálogos para detectar nuevas promociones y revisa solo las ofertas vigentes que aún no se hayan comprobado. Las comprobaciones al inicio y periódicas usan el mismo criterio. **Comprobar todos** vuelve a revisar todas las ofertas vigentes devueltas por las tiendas habilitadas. El resultado de la última revisión se conserva al reiniciar. Cambiar de modo o volver a vincular la cuenta habilita otra revisión. Ninguna de las dos acciones vuelve a emitir los avisos ya enviados para ese ciclo.
 
-La versión 0.2.4 conserva los enlaces de Luna con identificadores de producto que contienen puntos. Para CLeM, Bloodshed, Radiolight y Warhammer 40,000: Space Marine - Master Crafted Edition se usan las fichas exactas de Epic, verificadas en su catálogo público. La indicación de propiedad sigue dependiendo de la biblioteca de la cuenta activa de Epic.
+Al comparar los títulos de Prime Gaming con los de las tiendas se ignoran mayúsculas y diferencias de puntuación, como los dos puntos y los guiones. Se conservan las palabras, números y ediciones. Si falta el enlace de Epic, el complemento busca una ficha única en la tienda. **Comprobar** vuelve a buscar las fichas pendientes de juegos ya reclamados en Amazon tras la actualización. Si la búsqueda falla, usa **Comprobar todos** para repetirla o **Vincular ficha de destino** para indicar el enlace oficial. La propiedad requiere confirmación de la biblioteca de Epic.
 
 **Manual** y **Automático** se refieren a la reclamación. Ambos admiten detección programada. **Desactivado** excluye la tienda de las consultas. Los procesos automáticos son experimentales y requieren activación explícita. Los intentos ambiguos quedan para revisión manual.
 
@@ -30,8 +30,10 @@ La versión 0.2.4 conserva los enlaces de Luna con identificadores de producto q
 | Epic Games Store | Juegos, ediciones, lotes y DLC del catálogo público. Próximas promociones configurables. | Lee el estado de posesión de la ficha en la sesión de Epic cuando se puede verificar. Checkout manual. |
 | Steam | Paquetes gratuitos para conservar, incluidos DLC. Hasta 150 candidatos por país. | Verificación por ID de aplicación o paquete, limitada a la cuenta vinculada. Manual o automática experimental. |
 | GOG | Sorteos de la portada mediante el servicio de secciones. | Consulta los IDs de la cuenta en el navegador de Playnite cuando el catálogo proporciona ID de producto. Automática experimental si coincide además el banner vigente y se confirma el alta. |
-| IndieGala | Catálogo web Freebies por UUID de producto. | Manual o automática experimental mediante el formulario oficial. La respuesta del servidor puede indicar que el juego ya estaba en la biblioteca. |
+| IndieGala | Catálogo web Freebies por UUID de producto. | Consulta la biblioteca web Showcase de la sesión activa de IndieGala. Reclamación manual o automática experimental. |
 | Prime Gaming | Catálogo personalizado de juegos de Amazon Luna. | Reclamación manual y flujo automático experimental para Amazon Games y ofertas con código. Las vinculaciones a Epic se completan en la tienda. |
+
+IndieGala revisa la biblioteca web Showcase con la sesión de Playnite. Busca los identificadores de producto, los enlaces oficiales de Freebies y, en filas sin identificador ni enlace, títulos coincidentes con una única oferta. Si faltan coincidencias, también consulta el servicio de colección y revisa las fichas pendientes sin repetir las solicitudes anteriores. En Ajustes se muestran las coincidencias de Showcase y el total confirmado, o el motivo por el que la consulta no se pudo completar. No hace falta sincronizar la biblioteca local.
 
 La cobertura excluye fines de semana de prueba, free-to-play general, promociones móviles, ruletas y sorteos de claves. GOG se limita a su campaña de portada. En Steam e IndieGala pueden faltar las fechas.
 
@@ -46,9 +48,9 @@ La cobertura excluye fines de semana de prueba, free-to-play general, promocione
 
 ## Códigos de Prime Gaming
 
-La columna **Destino** muestra la tienda que entrega el juego. Para Amazon Luna se usan los datos de la oferta, los enlaces e indicadores de su ficha y, si falta el destino, los anuncios oficiales de Luna del mes corriente y los tres anteriores. Los anuncios solo completan destinos de ofertas activas ya registradas con un título exacto y una única tienda. También sirven para ofertas ya reclamadas cuya respuesta de Luna no aporta la ficha. Si falta una coincidencia fiable, se muestra **Por identificar en Luna**. Puedes elegir **Vincular ficha de destino** y pegar el enlace oficial para volver a comprobar la propiedad.
+La columna **Destino** muestra la tienda que entrega el juego. Para Amazon Luna se usan los datos de la oferta, los enlaces e indicadores de su ficha y, si falta el destino, los anuncios oficiales de Luna del mes corriente y los tres anteriores. Los anuncios solo completan destinos de ofertas activas ya registradas con un título coincidente y una única tienda. También sirven para ofertas ya reclamadas cuya respuesta de Luna no aporta la ficha. Si falta una coincidencia fiable, se muestra **Por identificar en Luna**. Puedes elegir **Vincular ficha de destino** y pegar el enlace oficial para volver a comprobar la propiedad.
 
-La columna **Propiedad** es independiente de la entrega del código. Amazon Games usa la confirmación de Luna. GOG compara un ID de producto, resuelto desde el catálogo mediante la ficha oficial o un título exacto y único, con la biblioteca de la sesión activa de GOG en Playnite. Epic consulta la ficha oficial y requiere coincidencia de título y una confirmación de biblioteca. Microsoft Store requiere una ficha reconocida y un indicador explícito de propiedad en su página. Cuando llega una confirmación de propiedad, la oferta sigue visible y se omiten el aviso y la reclamación automática.
+La columna **Propiedad** es independiente de la entrega del código. Amazon Games usa la confirmación de Luna. GOG compara un ID de producto, resuelto desde el catálogo mediante la ficha oficial o una coincidencia única de título, con la biblioteca de la sesión activa de GOG en Playnite. Epic consulta la ficha oficial y requiere coincidencia de título y una confirmación de biblioteca. Microsoft Store requiere una ficha reconocida y un indicador explícito de propiedad en su página. Cuando llega una confirmación de propiedad, la oferta sigue visible y se omiten el aviso y la reclamación automática.
 
 Las ofertas de Legacy Games y las que carezcan de una identificación fiable, una sesión verificable o un indicador de propiedad concluyente muestran **Sin verificar**. Que Amazon haya entregado un código para otra tienda solo acredita esa entrega. Las comprobaciones con cuentas autenticadas de Epic, GOG y Microsoft quedan por validar de extremo a extremo.
 
