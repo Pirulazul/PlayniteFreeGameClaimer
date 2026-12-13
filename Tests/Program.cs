@@ -225,8 +225,38 @@ internal static class Program
             "a different product ID with the same title is not marked owned");
     }
 
+    private sealed class ReleaseHandler : HttpMessageHandler
+    {
+        public string Tag = "v99.0.0";
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.Method != HttpMethod.Get || request.RequestUri.AbsoluteUri !=
+                "https://api.github.com/repos/Pirulazul/PlayniteFreeGameClaimer/releases/latest")
+                throw new InvalidOperationException("Unexpected release request");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(new JObject { ["tag_name"] = Tag }.ToString())
+            });
+        }
+    }
+
     private static void Package(string path, string folder)
     {
+        var installed = new Version(0, 2, 9, 0);
+        var release = new JObject { ["tag_name"] = "v0.2.10" };
+        Check(UpdateCheck.NewerRelease(release, installed) == new Version(0, 2, 10), "numeric release comparison");
+        release["prerelease"] = true;
+        Check(UpdateCheck.NewerRelease(release, installed) == null, "prerelease ignored");
+        release.Remove("prerelease");
+        release["draft"] = true;
+        Check(UpdateCheck.NewerRelease(release, installed) == null, "draft release ignored");
+        release.Remove("draft");
+        release["tag_name"] = "0.2.9";
+        Check(UpdateCheck.NewerRelease(release, installed) == null, "matching version without revision ignored");
+        release["tag_name"] = "v0.2.8";
+        Check(UpdateCheck.NewerRelease(release, installed) == null, "older release ignored");
+        Check(UpdateCheck.Releases == "https://github.com/Pirulazul/PlayniteFreeGameClaimer/releases",
+            "fixed GitHub releases page");
         var dll = Path.Combine(folder, "PlayniteFreeGameClaimer.dll");
         using (var archive = ZipFile.OpenRead(path))
         {
@@ -250,6 +280,13 @@ internal static class Program
             throw new NotSupportedException(call.MethodName);
         });
         var paths = Mock<IPlaynitePathsAPI>(_ => folder);
+        var messages = new System.Collections.ObjectModel.ObservableCollection<NotificationMessage>();
+        var notifications = Mock<INotificationsAPI>(call =>
+        {
+            if (call.MethodName == "get_Messages") return messages;
+            if (call.MethodName == "Add") { messages.Add((NotificationMessage)call.Args[0]); return null; }
+            throw new NotSupportedException(call.MethodName);
+        });
         var mainView = Mock<IMainViewAPI>(_ => Dispatcher.CurrentDispatcher);
         var api = Mock<IPlayniteAPI>(call =>
         {
@@ -258,6 +295,7 @@ internal static class Program
                 case "get_Paths": return paths;
                 case "get_MainView": return mainView;
                 case "get_Dialogs": return dialogs;
+                case "get_Notifications": return notifications;
                 case "GetType": return typeof(IPlayniteAPI);
                 default: throw new NotSupportedException(call.MethodName);
             }
@@ -279,6 +317,53 @@ internal static class Program
             status.Visibility == Visibility.Collapsed, "two toolbar rows, one filter and no idle status");
         var sections = settingsPanel.Children.OfType<Expander>().ToArray();
         const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+        var updateRow = settingsPanel.Children.OfType<WrapPanel>().Single();
+        var toggle = updateRow.Children.OfType<CheckBox>().Single();
+        var manual = updateRow.Children.OfType<Button>().Single();
+        Check(toggle.IsChecked == true && manual.IsEnabled, "automatic updates default on and manual search enabled");
+        toggle.IsChecked = false;
+        var draft = settingsView.GetType().GetMethod("Read").Invoke(settingsView, null);
+        Check(!(bool)draft.GetType().GetProperty("CheckUpdates").GetValue(draft) && manual.IsEnabled,
+            "update preference is saved independently from manual search");
+        var handler = new ReleaseHandler();
+        var http = type.GetField("http", instance);
+        ((HttpClient)http.GetValue(plugin)).Dispose();
+        http.SetValue(plugin, new HttpClient(handler));
+        var update = type.GetMethod("CheckForUpdates", instance);
+        Task<string> Search(bool manualSearch) =>
+            (Task<string>)update.Invoke(plugin, new object[] { manualSearch });
+        var current = settings.GetType().GetProperty("Current").GetValue(settings);
+        current.GetType().GetProperty("CheckUpdates").SetValue(current, false);
+        var frame = new DispatcherFrame();
+        var verifyUpdates = Dispatcher.CurrentDispatcher.InvokeAsync(async () =>
+        {
+            try
+            {
+                await Search(false);
+                Check(messages.Count == 0, "disabled automatic update notifications stay silent");
+                manual.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for (int i = 0; !manual.IsEnabled && i < 100; i++) await Task.Delay(20);
+                Check(manual.IsEnabled && messages.Count == 1 && messages[0].Text.Contains("99.0.0") &&
+                    messages[0].ActivationAction != null, "manual search produces a clickable update notification");
+                await Search(true);
+                Check(messages.Count == 1, "repeated search does not duplicate the notification");
+                messages.Clear();
+                current.GetType().GetProperty("CheckUpdates").SetValue(current, true);
+                await Search(false);
+                Check(messages.Count == 1 && messages[0].Type == NotificationType.Info,
+                    "enabled startup check notifies about a newer release");
+                messages.Clear();
+                handler.Tag = "invalid";
+                Check(!string.IsNullOrEmpty(await Search(true)) && messages.Count == 0,
+                    "invalid GitHub response gives manual feedback without a false notification");
+                handler.Tag = "v" + type.Assembly.GetName().Version.ToString(3);
+                await Search(true);
+                Check(messages.Count == 0, "installed version generates no update notification");
+            }
+            finally { frame.Continue = false; }
+        });
+        Dispatcher.PushFrame(frame);
+        verifyUpdates.Task.Unwrap().GetAwaiter().GetResult();
         var checking = type.GetField("checking", instance);
         var render = type.GetMethod("Render", instance);
         var checks = (System.Collections.IDictionary)type.GetField("feedStatus", instance).GetValue(plugin);

@@ -44,6 +44,7 @@ namespace PlayniteFreeGameClaimer
         private bool busy;
         private bool checking;
         private bool started;
+        private bool checkingUpdates;
         private string message;
 
         private sealed class StoreResult
@@ -55,7 +56,7 @@ namespace PlayniteFreeGameClaimer
         public Claimer(IPlayniteAPI api) : base(api)
         {
             Properties = new GenericPluginProperties { HasSettings = true };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.13");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/" + UpdateCheck.Display(UpdateCheck.Installed));
             Preferences saved = null;
             try { saved = LoadPluginSettings<Preferences>(); }
             catch (Exception) { message = T("Se usó la configuración predeterminada.", "Default settings were loaded."); }
@@ -136,6 +137,7 @@ namespace PlayniteFreeGameClaimer
                 if (CleanHistory()) Render();
                 historyTimer.Start();
                 Schedule();
+                _ = CheckForUpdates(manual: false);
                 if (settings.Current.Startup) await Run();
             });
         }
@@ -146,6 +148,42 @@ namespace PlayniteFreeGameClaimer
             historyTimer.Stop();
             stop.Cancel();
             http.Dispose();
+        }
+
+        internal async Task<string> CheckForUpdates(bool manual)
+        {
+            if (stop.IsCancellationRequested || (!manual && !settings.Current.CheckUpdates)) return "";
+            if (checkingUpdates) return T("Ya hay una búsqueda en curso.", "Already checking for updates.");
+            checkingUpdates = true;
+            try
+            {
+                var newer = await UpdateCheck.Find(http, stop.Token);
+                if (stop.IsCancellationRequested || (!manual && !settings.Current.CheckUpdates)) return "";
+                if (newer == null) return T("No hay actualizaciones disponibles.", "No updates available.");
+
+                var version = UpdateCheck.Display(newer);
+                var id = Id + ":update:" + version;
+                if (!PlayniteApi.Notifications.Messages.Any(n => n.Id == id))
+                    PlayniteApi.Notifications.Add(new NotificationMessage(id,
+                        "Playnite Free Game Claimer " + version + T(" disponible. Pulsa para ver las versiones en GitHub.",
+                            " is available. Click to view releases on GitHub."), NotificationType.Info, OpenReleases));
+                return T("Nueva versión disponible ", "New version available ") + version;
+            }
+            catch (Exception)
+            {
+                return T("No se pudo consultar GitHub. Inténtalo más tarde.", "Could not check GitHub. Try again later.");
+            }
+            finally { checkingUpdates = false; }
+        }
+
+        private void OpenReleases()
+        {
+            try { Process.Start(new ProcessStartInfo(UpdateCheck.Releases) { UseShellExecute = true }); }
+            catch (Exception)
+            {
+                PlayniteApi.Dialogs.ShowMessage(T("No se pudo abrir el navegador.", "Could not open the browser.") +
+                    Environment.NewLine + UpdateCheck.Releases);
+            }
         }
 
         private void Schedule()

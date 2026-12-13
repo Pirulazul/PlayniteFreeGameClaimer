@@ -24,6 +24,7 @@ namespace PlayniteFreeGameClaimer
     {
         public bool Startup { get; set; } = true;
         public bool Periodic { get; set; } = true;
+        public bool CheckUpdates { get; set; } = true;
         public bool SyncSteam { get; set; }
         public bool SyncOtherStores { get; set; }
         public int Hours { get; set; } = 6;
@@ -118,7 +119,7 @@ namespace PlayniteFreeGameClaimer
     internal sealed class SettingsView : UserControl
     {
         private readonly TextBlock feedback = Text();
-        private readonly CheckBox startup, periodic, sync, syncOther;
+        private readonly CheckBox startup, periodic, sync, syncOther, updates;
         private readonly TextBox hours, country;
         private readonly Dictionary<Store, StoreFields> stores = new Dictionary<Store, StoreFields>();
 
@@ -142,6 +143,29 @@ namespace PlayniteFreeGameClaimer
                 "Add automatically claimed Steam games to the local library"), settings.SyncSteam);
             syncOther = Check(panel, Labels.T("Añadir a la biblioteca local los juegos confirmados automáticamente en otras tiendas",
                 "Add automatically confirmed games from other stores to the local library"), settings.SyncOtherStores);
+
+            var updateRow = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+            updates = Check(updateRow, Labels.T("Buscar actualizaciones al iniciar Playnite",
+                "Check for updates when Playnite starts"), settings.CheckUpdates);
+            updates.VerticalAlignment = VerticalAlignment.Center;
+            var search = new Button
+            {
+                Content = Labels.T("Buscar actualizaciones", "Check for updates"),
+                Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(10, 2, 0, 2)
+            };
+            updateRow.Children.Add(search);
+            panel.Children.Add(updateRow);
+            var updateStatus = Text();
+            var installed = Labels.T("Versión instalada ", "Installed version ") + UpdateCheck.Display(UpdateCheck.Installed);
+            updateStatus.Text = installed;
+            panel.Children.Add(updateStatus);
+            search.Click += async (_, __) =>
+            {
+                search.IsEnabled = false;
+                updateStatus.Text = installed + " · " + Labels.T("Buscando…", "Checking…");
+                try { updateStatus.Text = installed + " · " + await plugin.CheckForUpdates(manual: true); }
+                finally { search.IsEnabled = true; }
+            };
 
             panel.Children.Add(feedback);
             foreach (var entry in settings.Stores.OrderBy(e => e.Key))
@@ -243,6 +267,7 @@ namespace PlayniteFreeGameClaimer
             {
                 Startup = startup.IsChecked == true,
                 Periodic = periodic.IsChecked == true,
+                CheckUpdates = updates.IsChecked == true,
                 SyncSteam = sync.IsChecked == true,
                 SyncOtherStores = syncOther.IsChecked == true,
                 Hours = int.TryParse(hours.Text, out var value) ? value : 0,
