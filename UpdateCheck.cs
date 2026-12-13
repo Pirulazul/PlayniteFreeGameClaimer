@@ -15,6 +15,11 @@ namespace PlayniteFreeGameClaimer
 {
     internal static class UpdateCheck
     {
+        // Only Playnite language dictionaries may live below the package root.
+        internal static bool ValidEntry(string path) =>
+            Regex.IsMatch(path, @"\ALocalization/[a-z]{2}_[A-Z]{2}\.xaml\z") ||
+            (path.Length > 0 && path != "." && path != ".." && path.IndexOfAny(Path.GetInvalidFileNameChars()) < 0);
+
         private const string Repository = "Pirulazul/PlayniteFreeGameClaimer";
         public const string Releases = "https://github.com/" + Repository + "/releases";
         private const string Latest = "https://api.github.com/repos/" + Repository + "/releases/latest";
@@ -73,8 +78,9 @@ namespace PlayniteFreeGameClaimer
             }
             using (var zip = new ZipArchive(new MemoryStream(data), ZipArchiveMode.Read))
             {
-                if (zip.Entries.Any(e => e.FullName != e.Name || e.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) ||
-                    zip.Entries.Select(e => e.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != zip.Entries.Count ||
+                var paths = zip.Entries.Select(e => e.FullName.Replace('\\', '/')).ToArray();
+                if (paths.Any(path => !ValidEntry(path)) ||
+                    paths.Distinct(StringComparer.OrdinalIgnoreCase).Count() != zip.Entries.Count ||
                     zip.GetEntry("PlayniteFreeGameClaimer.dll") == null)
                     throw new InvalidDataException("Invalid package contents.");
                 var entry = zip.GetEntry("extension.yaml");

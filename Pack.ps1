@@ -27,6 +27,7 @@ try {
     foreach ($file in 'PlayniteFreeGameClaimer.dll', 'extension.yaml', 'icon.png', 'LICENSE', 'NOTICE.md', 'README.md', 'CHANGELOG.md') {
         Copy-Item -LiteralPath (Join-Path $build $file) -Destination $stage
     }
+    Copy-Item -LiteralPath (Join-Path $build 'Localization') -Destination $stage -Recurse
     & $Toolbox pack $stage $packed
     if ($LASTEXITCODE -ne 0) { throw 'Playnite Toolbox failed to package the extension.' }
     $package = @(Get-ChildItem -LiteralPath $packed -Filter '*.pext' -File)
@@ -38,6 +39,11 @@ try {
 finally {
     Get-ChildItem -LiteralPath $packed -File | Remove-Item
     Remove-Item -LiteralPath $packed
+    $languages = Join-Path $stage 'Localization'
+    if (Test-Path -LiteralPath $languages) {
+        Get-ChildItem -LiteralPath $languages -File | Remove-Item
+        Remove-Item -LiteralPath $languages
+    }
     Get-ChildItem -LiteralPath $stage -File | Remove-Item
     Remove-Item -LiteralPath $stage
 }

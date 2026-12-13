@@ -66,7 +66,7 @@ namespace PlayniteFreeGameClaimer
             http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/" + UpdateCheck.Display(UpdateCheck.Installed));
             Preferences saved = null;
             try { saved = LoadPluginSettings<Preferences>(); }
-            catch (Exception) { message = T("Se usó la configuración predeterminada.", "Default settings were loaded."); }
+            catch (Exception) { message = T("Defaults"); }
             settings = new Settings(this, saved);
             path = Path.Combine(GetPluginUserDataPath(), "promotions.json");
             LoadHistory();
@@ -125,13 +125,13 @@ namespace PlayniteFreeGameClaimer
             yield return new MainMenuItem
             {
                 MenuSection = "Playnite Free Game Claimer",
-                Description = T("Comprobar", "Check"),
+                Description = T("Check"),
                 Action = async _ => await Run()
             };
             yield return new MainMenuItem
             {
                 MenuSection = "Playnite Free Game Claimer",
-                Description = T("Comprobar todos", "Check all"),
+                Description = T("CheckAll"),
                 Action = async _ => await Run(checkAll: true)
             };
         }
@@ -169,20 +169,20 @@ namespace PlayniteFreeGameClaimer
         internal async Task<string> CheckForUpdates(bool manual)
         {
             if (stop.IsCancellationRequested || (!manual && !settings.Current.CheckUpdates)) return "";
-            if (checkingUpdates) return T("Ya hay una búsqueda en curso.", "Already checking for updates.");
+            if (checkingUpdates) return T("UpdateBusy");
             checkingUpdates = true;
             try
             {
                 var release = await UpdateCheck.Find(http, stop.Token);
                 if (stop.IsCancellationRequested || (!manual && !settings.Current.CheckUpdates)) return "";
                 var newer = UpdateCheck.NewerRelease(release, UpdateCheck.Installed);
-                if (newer == null) return T("No hay actualizaciones disponibles.", "No updates available.");
+                if (newer == null) return T("NoUpdates");
                 ShowUpdate(release);
-                return T("Nueva versión disponible ", "New version available ") + UpdateCheck.Display(newer);
+                return T("NewVersion") + " " + UpdateCheck.Display(newer);
             }
             catch (Exception)
             {
-                return T("No se pudo consultar GitHub. Inténtalo más tarde.", "Could not check GitHub. Try again later.");
+                return T("GitHubError");
             }
             finally { checkingUpdates = false; }
         }
@@ -191,9 +191,9 @@ namespace PlayniteFreeGameClaimer
         {
             var version = UpdateCheck.Display(UpdateCheck.NewerRelease(release, UpdateCheck.Installed));
             var install = InstallOnClick;
-            var text = "Playnite Free Game Claimer " + version + (install
-                ? T(" disponible. Pulsa para descargar e instalar.", " is available. Click to download and install.")
-                : T(" disponible. Pulsa para ver las versiones en GitHub.", " is available. Click to view releases on GitHub."));
+            var text = "Playnite Free Game Claimer " + version + " " + (install
+                ? T("UpdateInstall")
+                : T("UpdateBrowse"));
             var existing = PlayniteApi.Notifications.Messages.FirstOrDefault(n => n.Id == UpdateId);
             if (existing?.Text == text) return;
             if (existing != null) PlayniteApi.Notifications.Remove(UpdateId);
@@ -220,8 +220,7 @@ namespace PlayniteFreeGameClaimer
             catch (Exception) when (!stop.IsCancellationRequested)
             {
                 PlayniteApi.Notifications.Add(new NotificationMessage(Id + ":update-error",
-                    T("No se pudo descargar, verificar o instalar la actualización de Playnite Free Game Claimer. Pulsa para abrir GitHub.",
-                      "Could not download, verify or install the Playnite Free Game Claimer update. Click to open GitHub."),
+                    T("UpdateError"),
                     NotificationType.Error, OpenReleases));
             }
             catch (Exception) when (stop.IsCancellationRequested) { }
@@ -233,7 +232,7 @@ namespace PlayniteFreeGameClaimer
             try { Process.Start(new ProcessStartInfo(UpdateCheck.Releases) { UseShellExecute = true }); }
             catch (Exception)
             {
-                PlayniteApi.Dialogs.ShowMessage(T("No se pudo abrir el navegador.", "Could not open the browser.") +
+                PlayniteApi.Dialogs.ShowMessage(T("BrowserError") +
                     Environment.NewLine + UpdateCheck.Releases);
             }
         }
@@ -252,7 +251,7 @@ namespace PlayniteFreeGameClaimer
             catch (Exception)
             {
                 ledger = null;
-                message = T("No se pudo leer el historial; se pausaron las consultas.", "History could not be read; checks are paused.");
+                message = T("HistoryReadError");
             }
         }
 
@@ -262,7 +261,7 @@ namespace PlayniteFreeGameClaimer
             catch (Exception)
             {
                 LoadHistory();
-                message = T("No se pudo guardar el historial.", "History could not be saved.");
+                message = T("HistorySaveError");
                 return false;
             }
         }
@@ -283,8 +282,8 @@ namespace PlayniteFreeGameClaimer
                 catch (Exception error) when (!stop.IsCancellationRequested)
                 {
                     feedStatus[Store.IndieGala] += error is TimeoutException || deadline.IsCancellationRequested
-                        ? T(" · biblioteca web sin respuesta", " · web library timed out")
-                        : T(" · error de lectura de Showcase", " · Showcase read error");
+                        ? " · " + T("LibraryTimeout")
+                        : " · " + T("ShowcaseError");
                     return null;
                 }
             }
@@ -318,7 +317,7 @@ namespace PlayniteFreeGameClaimer
                     if (options.Mode == Mode.Disabled || country != settings.Current.Country) continue;
                     if (result.Snapshot == null)
                     {
-                        feedStatus[result.Store] = result.Problem ?? T("Falló la consulta", "Check failed");
+                        feedStatus[result.Store] = result.Problem ?? T("CheckFailed");
                         if (result.Store == Store.Prime) await FillPrimeDestinations(DateTimeOffset.UtcNow);
                         feedStatus[result.Store] += " · " + DateTime.Now.ToString("g");
                         continue;
@@ -330,8 +329,8 @@ namespace PlayniteFreeGameClaimer
                     ledger.Observe(result.Store, snapshot.Offers, now, snapshot.Complete, market);
                     if (result.Store == Store.Prime) await FillPrimeDestinations(now);
                     if (!SaveHistory()) return;
-                    feedStatus[result.Store] = (snapshot.Complete || result.Store == Store.Prime ? T("Comprobada", "Checked") :
-                        T("Consulta parcial", "Partial check")) + " · " + now.ToLocalTime().ToString("g");
+                    feedStatus[result.Store] = (snapshot.Complete || result.Store == Store.Prime ? T("Checked") :
+                        T("Partial")) + " · " + now.ToLocalTime().ToString("g");
                     if (result.Problem != null) feedStatus[result.Store] += " · " + result.Problem;
 
                     var current = ledger.Cycles.Where(c => c.Store == result.Store && Ledger.Active(c, now) &&
@@ -350,10 +349,10 @@ namespace PlayniteFreeGameClaimer
                             }
                             var reason = library.Status;
                             feedStatus[result.Store] += library.Count > 0 || reason == "read"
-                                ? T(" · coincidencias en Showcase: ", " · Showcase matches: ") + library.Count + "/" + current.Count
-                                : reason == "login" ? T(" · inicia sesión en www.indiegala.com", " · sign in at www.indiegala.com")
-                                : reason == "http403" ? T(" · acceso a biblioteca denegado (403)", " · library access denied (403)")
-                                : T(" · formato de biblioteca sin reconocer", " · unrecognized library response");
+                                ? " · " + T("ShowcaseMatches") + " " + library.Count + "/" + current.Count
+                                : reason == "login" ? " · " + T("IndieLogin")
+                                : reason == "http403" ? " · " + T("LibraryDenied")
+                                : " · " + T("LibraryUnknown");
                         }
                         // Pending attempts only inspect the product page, never submit another claim.
                         foreach (var cycle in current.Where(c => c.RequestedIndieClaim && !c.OtherStoreClaimed &&
@@ -367,7 +366,7 @@ namespace PlayniteFreeGameClaimer
                         await ProcessWebStore(toCheck, options);
                     if (stop.IsCancellationRequested) return;
                     if (result.Store == Store.IndieGala && current.Count > 0)
-                        feedStatus[result.Store] += T(" · en propiedad: ", " · owned: ") +
+                        feedStatus[result.Store] += " · " + T("OwnedCount") + " " +
                             current.Count(c => IsOwned(c) || c.OtherStoreClaimed) + "/" + current.Count;
 
                     var notifications = ledger.MarkNotifications(result.Store, now, c => current.Contains(c) &&
@@ -381,11 +380,11 @@ namespace PlayniteFreeGameClaimer
                     if (result.Store != Store.Steam && settings.Current.SyncOtherStores) SyncOther(result.Store);
                     Render();
                 }
-                message = reads.Count == 0 ? T("Activa una tienda en Ajustes.", "Enable a store in Settings.") : "";
+                message = reads.Count == 0 ? T("EnableStore") : "";
             }
             catch (Exception) when (!stop.IsCancellationRequested)
             {
-                message = T("La comprobación se interrumpió.", "The check was interrupted.");
+                message = T("Interrupted");
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             finally
@@ -422,8 +421,8 @@ namespace PlayniteFreeGameClaimer
 
         private static string CatalogProblem(Exception error) =>
             error is TimeoutException || error is OperationCanceledException
-                ? T("El catálogo no responde", "Catalog timed out")
-                : T("No se pudo consultar el catálogo", "Could not read the catalog");
+                ? T("CatalogTimeout")
+                : T("CatalogError");
 
         private void NotifyStartupIssues()
         {
@@ -431,8 +430,7 @@ namespace PlayniteFreeGameClaimer
                 .OrderBy(p => p.Key).Select(p => Shop(p.Key) + " · " + p.Value).ToArray();
             startupIssues.Clear();
             if (lines.Length == 0 || stop.IsCancellationRequested) return;
-            var text = T("⚠ Playnite Free Game Claimer · Revisa las tiendas en Ajustes",
-                "⚠ Playnite Free Game Claimer · Review stores in Settings");
+            var text = T("StartupWarning");
             PlayniteApi.Notifications.Add(new NotificationMessage(Id + ":startup-stores",
                 text + Environment.NewLine + string.Join(Environment.NewLine, lines), NotificationType.Error, OpenSettings));
         }
@@ -490,11 +488,10 @@ namespace PlayniteFreeGameClaimer
                             ledger.SteamPaused = true;
                             InvalidateChecks(Store.Steam);
                             if (!SaveHistory()) throw new IOException();
-                            WarnSession(Store.Steam, T("Revisa la sesión y vuelve a vincular la cuenta.",
-                                "Check the session and link the account again."));
+                            WarnSession(Store.Steam, T("RelinkAccount"));
                             return;
                         case "unavailable":
-                            feedStatus[Store.Steam] += T(" · sesión o reclamación sin verificar", " · session or claim unverified");
+                            feedStatus[Store.Steam] += " · " + T("SessionOrClaimUnknown");
                             return;
                         default:
                             break;
@@ -504,7 +501,7 @@ namespace PlayniteFreeGameClaimer
                 }
                 catch (Exception) when (!stop.IsCancellationRequested && ledger != null)
                 {
-                    feedStatus[Store.Steam] += T(" · sesión o reclamación sin verificar", " · session or claim unverified");
+                    feedStatus[Store.Steam] += " · " + T("SessionOrClaimUnknown");
                     break;
                 }
             }
@@ -519,7 +516,7 @@ namespace PlayniteFreeGameClaimer
                 if (stop.IsCancellationRequested) return result;
                 if ((string)response["state"] == "login" || (bool?)response.SelectToken("data.currentUser.isSignedIn") == false)
                 {
-                    result.Problem = T("Inicia sesión en Amazon Luna", "Sign in to Amazon Luna");
+                    result.Problem = T("LunaLogin");
                     if (!ledger.PrimeNeedsLogin)
                     {
                         ledger.PrimeNeedsLogin = true;
@@ -595,7 +592,7 @@ namespace PlayniteFreeGameClaimer
                 }
                 catch (Exception) when (!stop.IsCancellationRequested && ledger != null)
                 {
-                    feedStatus[Store.Prime] += T(" · reclamación sin verificar", " · claim unverified");
+                    feedStatus[Store.Prime] += " · " + T("ClaimUnknown");
                     return;
                 }
             }
@@ -654,8 +651,7 @@ namespace PlayniteFreeGameClaimer
             var product = PrimeTarget.ProductLink(url);
             if (product == null || (cycle.Offer.Destination != Destination.Unknown && cycle.Offer.Destination != product.Destination))
             {
-                message = T("Introduce la ficha oficial del juego en su tienda de destino.",
-                    "Enter the game's official product page on its destination store.");
+                message = T("TargetHelp");
                 Render();
                 return;
             }
@@ -671,8 +667,8 @@ namespace PlayniteFreeGameClaimer
                 await VerifyPrimeOwnership(cycle, new PrimeTarget(web, http), new StoreOwnership(web));
                 if (cycle.LastOwnership != Ownership.Unknown) cycle.CheckedMode = settings.Current.Stores[Store.Prime].Mode;
                 if (!stop.IsCancellationRequested && SaveHistory())
-                    message = IsOwned(cycle) ? T("Propiedad confirmada en destino.", "Ownership confirmed at destination.") :
-                        T("Ficha guardada. Consulta el estado en la lista.", "Product page saved. See its status in the list.");
+                    message = IsOwned(cycle) ? T("TargetConfirmed") :
+                        T("TargetSaved");
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             finally { busy = false; Render(); }
@@ -713,14 +709,14 @@ namespace PlayniteFreeGameClaimer
                             ledger.PausedWebStores.Add(cycle.Store);
                             InvalidateChecks(cycle.Store);
                             if (!SaveHistory()) throw new IOException();
-                            WarnSession(cycle.Store, T("Revisa la sesión en Ajustes.", "Check the session in Settings."));
+                            WarnSession(cycle.Store, T("CheckSession"));
                             return;
                     }
                     cycle.CheckedMode = options.Mode;
                 }
                 catch (Exception) when (!stop.IsCancellationRequested && ledger != null)
                 {
-                    feedStatus[cycle.Store] += T(" · propiedad sin verificar", " · ownership unverified");
+                    feedStatus[cycle.Store] += " · " + T("OwnershipUnknownSuffix");
                     return;
                 }
             }
@@ -739,14 +735,14 @@ namespace PlayniteFreeGameClaimer
         }
 
         internal async Task<string> AccountStatus(Store store, CancellationToken token) =>
-            await SessionProblem(store, token) ?? T("Cuenta vinculada", "Account linked");
+            await SessionProblem(store, token) ?? T("Linked");
 
         private async Task<string> SessionProblem(Store store, CancellationToken token)
         {
-            var unknown = T("Sesión sin verificar", "Session unverified");
+            var unknown = T("SessionUnknown");
             if (store == Store.Steam && ledger == null) return unknown;
             if (store == Store.Steam && string.IsNullOrEmpty(ledger.SteamAccount))
-                return T("Sin vincular. Vincula tu sesión de Steam", "Not linked. Link your Steam session");
+                return T("SteamUnlinked");
             using (var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, token))
             {
                 lifetime.CancelAfter(TimeSpan.FromSeconds(20));
@@ -758,20 +754,20 @@ namespace PlayniteFreeGameClaimer
                         var result = await new SteamSession(PlayniteApi.WebViews).Check(null, null, false, lifetime.Token);
                         state = (string)result["state"];
                         if (state == "ready" && (string)result["account"] != ledger.SteamAccount)
-                            return T("Otra cuenta activa. Vuelve a vincular Steam", "Different account. Relink Steam");
+                            return T("SteamMismatch");
                     }
                     else state = await new StoreWeb(PlayniteApi.WebViews).Session(store, lifetime.Token);
-                    if (state == "login") return T("Inicia sesión", "Sign in");
-                    if (state == "challenge") return T("Verifica tu cuenta en la tienda", "Verify your account in the store");
+                    if (state == "login") return T("SignIn");
+                    if (state == "challenge") return T("Challenge");
                     if (state != "ready") return unknown;
                     if (store == Store.Steam && ledger.SteamPaused)
-                        return T("Sesión en pausa. Vuelve a vincular Steam", "Session paused. Relink Steam");
+                        return T("SteamPaused");
                     if (ledger?.PausedWebStores.Contains(store) == true)
-                        return T("Sesión en pausa. Abre la cuenta", "Session paused. Open account");
+                        return T("SessionPaused");
                     return null;
                 }
                 catch (Exception error) when (error is TimeoutException || error is OperationCanceledException)
-                { return T("La tienda no responde", "Store timed out"); }
+                { return T("StoreTimeout"); }
                 catch (Exception) { return unknown; }
             }
         }
@@ -793,7 +789,7 @@ namespace PlayniteFreeGameClaimer
             }
             catch (Exception)
             {
-                message = T("No se pudo abrir la cuenta.", "Could not open the account.");
+                message = T("AccountError");
             }
             finally { busy = false; Render(); }
             if (ready) await Run();
@@ -808,7 +804,7 @@ namespace PlayniteFreeGameClaimer
                 cycle.CodeRedeemed = false;
                 SaveHistory();
             }
-            catch (Exception) { message = T("No se pudo guardar el código.", "Could not save the code."); }
+            catch (Exception) { message = T("SaveCodeError"); }
             Render();
         }
 
@@ -816,14 +812,14 @@ namespace PlayniteFreeGameClaimer
         {
             if (string.IsNullOrEmpty(cycle.EncryptedCode) || cycle.CodeRedeemed) return;
             try { Clipboard.SetText(Redemption.Open(cycle.EncryptedCode)); }
-            catch (Exception) { message = T("No se pudo copiar el código.", "Could not copy the code."); Render(); }
+            catch (Exception) { message = T("CopyCodeError"); Render(); }
         }
 
         internal void Redeem(Cycle cycle)
         {
             if (cycle.Store != Store.Prime) return;
             try { OpenWeb(PrimeFeed.RedeemUrl(cycle.Offer.Destination, cycle.Offer.Url)); }
-            catch (Exception) { message = T("No se pudo abrir el canje.", "Could not open redemption."); Render(); }
+            catch (Exception) { message = T("RedemptionError"); Render(); }
         }
 
         internal void ConfirmCode(Cycle cycle)
@@ -863,13 +859,13 @@ namespace PlayniteFreeGameClaimer
                             cycle.SyncedLocally = false;
                         }
                     }
-                    if (SaveHistory()) message = T("Sesión de Steam vinculada.", "Steam session linked.");
+                    if (SaveHistory()) message = T("SteamLinked");
                 }
-                else message = T("Inicia sesión en Steam y vuelve a vincular.", "Sign in to Steam and link again.");
+                else message = T("SteamLogin");
             }
             catch (Exception)
             {
-                message = T("No se pudo comprobar la sesión de Steam.", "Could not verify the Steam session.");
+                message = T("SteamError");
             }
             finally { busy = false; Render(); }
         }
@@ -883,7 +879,7 @@ namespace PlayniteFreeGameClaimer
             catch (Exception)
             {
                 try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
-                catch (Exception) { message = T("No se pudo abrir la tienda.", "Could not open the store."); Render(); }
+                catch (Exception) { message = T("StoreError"); Render(); }
             }
         }
 

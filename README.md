@@ -1,8 +1,16 @@
-# Playnite Free Game Claimer 0.2.19
+# Playnite Free Game Claimer 0.2.20
 
 [Historial de cambios](CHANGELOG.md)
 
-Complemento genérico para Playnite 10 Desktop. Interfaz en español o inglés. La actualización conserva el identificador de la extensión, los ajustes y el historial de la versión 0.1.0.
+Complemento genérico para Playnite 10 Desktop. La actualización conserva el identificador de la extensión, los ajustes y el historial de la versión 0.1.0.
+
+## Idiomas
+
+La interfaz usa el idioma de Playnite. Incluye español, inglés, francés, alemán, italiano y portugués (Brasil y Portugal). Playnite usa el inglés como respaldo. El país configurado para Epic y Steam sigue siendo independiente del idioma.
+
+Para traducir la extensión, copia `Localization/en_US.xaml` con el nombre de la región de Playnite, conserva las claves y añade la región a las pruebas.
+
+**Actualización desde la 0.2.19 o anterior**. Descarga el archivo `.pext` de GitHub y ábrelo con Playnite. El actualizador anterior rechaza las subcarpetas que contienen los idiomas. A partir de la 0.2.20 el actualizador admite estos recursos.
 
 El panel, los ajustes y los diálogos usan los recursos de texto del tema activo de Playnite.
 
@@ -77,7 +85,7 @@ dotnet build .\PlayniteFreeGameClaimer.csproj -c Release
 .\Pack.ps1 -Toolbox 'C:\Playnite\Toolbox.exe'
 dotnet build .\Tests\Smoke.csproj -c Release
 .\Tests\bin\Release\net462\Smoke.exe
-.\Tests\bin\Release\net462\Smoke.exe '.\dist\<nombre-del-paquete>.pext'
+.\Tests\bin\Release\net462\Smoke.exe '.\dist\<nombre-del-paquete>.pext' es_ES
 .\Tests\bin\Release\net462\Smoke.exe --live ES
 ```
 

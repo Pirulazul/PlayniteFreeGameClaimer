@@ -57,7 +57,7 @@ internal static class Program
                     using (var client = new HttpClient(new HttpClientHandler { UseCookies = false })
                         { MaxResponseContentBufferSize = 8 * 1024 * 1024, Timeout = TimeSpan.FromSeconds(15) })
                     {
-                        client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.19");
+                        client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.20");
                         var release = UpdateCheck.Find(client, CancellationToken.None).GetAwaiter().GetResult();
                         var package = UpdateCheck.Download(client, release, new Version(0, 0, 0),
                             new Guid("7ce56a72-c9d6-4d33-8c76-3d3f751e739e"), folder, CancellationToken.None).GetAwaiter().GetResult();
@@ -70,7 +70,7 @@ internal static class Program
                 Parsers();
                 CheckIndieLibrary();
                 Prime(Path.Combine(folder, "prime.json"));
-                if (args.Length != 0) Package(args[0], folder);
+                if (args.Length != 0) Package(args[0], folder, args.ElementAtOrDefault(1) ?? "en_US");
             }
             finally
             {
@@ -319,8 +319,43 @@ internal static class Program
         }
     }
 
-    private static void Package(string path, string folder)
+    private static void LoadLanguages(ZipArchive archive, string locale)
     {
+        var languages = new[] { "en_US", "es_ES", "fr_FR", "de_DE", "it_IT", "pt_BR", "pt_PT" };
+        var resources = Application.Current.Resources;
+        ResourceDictionary english = null;
+        foreach (var language in languages)
+        {
+            var entry = archive.Entries.Single(e => e.FullName.Replace('\\', '/') == "Localization/" + language + ".xaml");
+            ResourceDictionary dictionary;
+            using (var stream = entry.Open())
+                dictionary = (ResourceDictionary)System.Windows.Markup.XamlReader.Load(stream);
+            if (language == "en_US") english = dictionary;
+            Check(dictionary.Count == english.Count && dictionary.Count > 0 &&
+                english.Keys.Cast<string>().All(key => key.StartsWith("LOCFreeGamesClaimer") &&
+                    !string.IsNullOrWhiteSpace(dictionary[key] as string)), "complete dictionary " + language);
+            if (language == "en_US" || language == locale)
+                resources.MergedDictionaries.Add(dictionary);
+        }
+        var provider = Mock<IResourceProvider>(call =>
+        {
+            var key = (string)call.Args[0];
+            if (call.MethodName == "GetString" && !resources.Contains(key))
+                throw new InvalidOperationException("Missing resource " + key);
+            return resources[key];
+        });
+        typeof(ResourceProvider).GetMethod("SetGlobalProvider", BindingFlags.Static | BindingFlags.NonPublic)
+            .Invoke(null, new object[] { provider });
+        var checks = new[] { "Check", "Comprobar", "Vérifier", "Prüfen", "Verifica", "Verificar", "Verificar" };
+        Check(ResourceProvider.GetString("LOCFreeGamesClaimerCheck") == checks[Math.Max(0, Array.IndexOf(languages, locale))],
+            "Playnite language or English fallback: " + locale);
+    }
+
+    private static void Package(string path, string folder, string locale)
+    {
+        Check(!UpdateCheck.ValidEntry("../extension.yaml") && !UpdateCheck.ValidEntry("Localization/../en_US.xaml") &&
+            !UpdateCheck.ValidEntry("Localization/test.xaml") && !UpdateCheck.ValidEntry("Localization/test.dll") && !UpdateCheck.ValidEntry("Other/en_US.xaml"),
+            "unexpected package paths rejected");
         VerifyDownload(path, folder);
         var installed = new Version(0, 2, 9, 0);
         var release = new JObject { ["tag_name"] = "v0.2.10" };
@@ -337,9 +372,11 @@ internal static class Program
         Check(UpdateCheck.NewerRelease(release, installed) == null, "older release ignored");
         Check(UpdateCheck.Releases == "https://github.com/Pirulazul/PlayniteFreeGameClaimer/releases",
             "fixed GitHub releases page");
+        var application = new Application();
         var dll = Path.Combine(folder, "PlayniteFreeGameClaimer.dll");
         using (var archive = ZipFile.OpenRead(path))
         {
+            LoadLanguages(archive, locale);
             foreach (var file in new[] { "extension.yaml", "icon.png", "LICENSE", "NOTICE.md", "README.md", "CHANGELOG.md" })
                 Check(archive.GetEntry(file) != null, "package includes " + file);
             using (var manifest = new StreamReader(archive.GetEntry("extension.yaml").Open()))
@@ -348,7 +385,7 @@ internal static class Program
             archive.GetEntry(Path.GetFileName(dll)).ExtractToFile(dll);
         }
 
-        var application = new Application();
+
         var themeText = new Style(typeof(System.Windows.Controls.TextBlock));
         themeText.Setters.Add(new Setter(System.Windows.Controls.TextBlock.ForegroundProperty,
             new DynamicResourceExtension("TextBrush")));
@@ -446,6 +483,9 @@ internal static class Program
         var updateRow = settingsPanel.Children.OfType<WrapPanel>().Single();
         var toggle = updateRow.Children.OfType<ComboBox>().Single();
         var manual = updateRow.Children.OfType<Button>().Single();
+        string Label(string key) => ResourceProvider.GetString("LOCFreeGamesClaimer" + key);
+        Check((string)bars[0].Children.OfType<Button>().First().Content == Label("Check") &&
+            (string)manual.Content == Label("CheckUpdates"), "localized toolbar and settings");
         Check(toggle.Items.Count == 3 && toggle.SelectedIndex == 1 && manual.IsEnabled, "default action is detect only");
         toggle.SelectedIndex = 2;
         var installDraft = settingsView.GetType().GetMethod("Read").Invoke(settingsView, null);
@@ -501,8 +541,8 @@ internal static class Program
                     messages[0].Text.Contains("GOG") && !messages[0].Text.Contains("IndieGala") &&
                     !messages[0].Text.Contains("Prime Gaming"), "one startup warning only for enabled stores");
                 var warning = messages[0].Text;
-                Check((warning.Contains("Inicia sesión") || warning.Contains("Sign in")) &&
-                    (warning.Contains("no responde") || warning.Contains("timed out")),
+                Check(warning.Contains(Label("SignIn")) &&
+                    warning.Contains(Label("StoreTimeout")),
                     "startup distinguishes a signed-out store from a timeout");
                 messages[0].ActivationAction();
                 Check(openedSettings, "startup warning opens plugin settings");
@@ -540,7 +580,7 @@ internal static class Program
         checking.SetValue(plugin, true);
         render.Invoke(plugin, null);
         Check(status.Visibility == Visibility.Visible &&
-            (status.Text == "Comprobando tiendas…" || status.Text == "Checking stores…"),
+            status.Text == Label("CheckingStores"),
             "only the active check message appears in the sidebar");
         checking.SetValue(plugin, false);
         render.Invoke(plugin, null);

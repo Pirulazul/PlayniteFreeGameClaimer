@@ -28,7 +28,7 @@ namespace PlayniteFreeGameClaimer
             public string Store => Shop(Cycle.Store);
             public string Destination { get; set; }
             public string Ownership { get; set; }
-            public string Type => Cycle.Offer.Category == Category.Dlc ? "DLC" : T("Juego", "Game");
+            public string Type => Cycle.Offer.Category == Category.Dlc ? "DLC" : T("Game");
             public string State { get; set; }
             public string Start => Cycle.Offer.Start?.ToLocalTime().ToString("g") ?? "—";
             public string End => (Cycle.Closed ?? Cycle.Offer.End)?.ToLocalTime().ToString("g") ?? "—";
@@ -43,22 +43,22 @@ namespace PlayniteFreeGameClaimer
             DockPanel.SetDock(toolbar, Dock.Top);
             layout.Children.Add(toolbar);
 
-            refresh = Button(toolbar, T("Comprobar", "Check"), async () => await plugin.Run());
-            refreshAll = Button(toolbar, T("Comprobar todos", "Check all"), async () => await plugin.Run(checkAll: true));
-            Button(toolbar, T("Abrir en tienda", "Open store offer"), () =>
+            refresh = Button(toolbar, T("Check"), async () => await plugin.Run());
+            refreshAll = Button(toolbar, T("CheckAll"), async () => await plugin.Run(checkAll: true));
+            Button(toolbar, T("OpenOffer"), () =>
             {
                 if (grid.SelectedItem is Row row) plugin.OpenOffer(row.Cycle);
             });
-            saveCode = Button(toolbar, T("Guardar código", "Save code"), EnterCode);
-            copyCode = Button(toolbar, T("Copiar código", "Copy code"), () => { if (grid.SelectedItem is Row row) plugin.CopyCode(row.Cycle); });
-            redeem = Button(toolbar, T("Abrir canje", "Open redemption"), () => { if (grid.SelectedItem is Row row) plugin.Redeem(row.Cycle); });
-            confirmCode = Button(toolbar, T("Confirmar canje", "Confirm redemption"), () => { if (grid.SelectedItem is Row row) plugin.ConfirmCode(row.Cycle); });
+            saveCode = Button(toolbar, T("SaveCode"), EnterCode);
+            copyCode = Button(toolbar, T("CopyCode"), () => { if (grid.SelectedItem is Row row) plugin.CopyCode(row.Cycle); });
+            redeem = Button(toolbar, T("OpenRedemption"), () => { if (grid.SelectedItem is Row row) plugin.Redeem(row.Cycle); });
+            confirmCode = Button(toolbar, T("ConfirmRedemption"), () => { if (grid.SelectedItem is Row row) plugin.ConfirmCode(row.Cycle); });
 
-            filter = new ComboBox { ItemsSource = new[] { T("Todas", "All offers"), T("Pendientes", "Pending"), T("Historial", "History"), T("Próximas", "Upcoming") },
+            filter = new ComboBox { ItemsSource = new[] { T("AllOffers"), T("Pending"), T("History"), T("UpcomingFilter") },
                 SelectedIndex = 0, Margin = new Thickness(0, 3, 8, 3), MinWidth = 110 };
             toolbar.Children.Add(filter);
             filter.SelectionChanged += (_, __) => Rows();
-            hideOwned = new CheckBox { Content = T("Ocultar en propiedad", "Hide owned"), VerticalAlignment = VerticalAlignment.Center };
+            hideOwned = new CheckBox { Content = T("HideOwned"), VerticalAlignment = VerticalAlignment.Center };
             hideOwned.Click += (_, __) =>
             {
                 settings.HideOwned = hideOwned.IsChecked == true;
@@ -67,7 +67,7 @@ namespace PlayniteFreeGameClaimer
                 {
                     settings.HideOwned = !settings.HideOwned;
                     hideOwned.IsChecked = settings.HideOwned;
-                    plugin.PlayniteApi.Dialogs.ShowMessage(T("No se pudo guardar el filtro.", "Could not save the filter."));
+                    plugin.PlayniteApi.Dialogs.ShowMessage(T("FilterError"));
                 }
                 Rows();
             };
@@ -76,26 +76,26 @@ namespace PlayniteFreeGameClaimer
             var secondary = new WrapPanel();
             DockPanel.SetDock(secondary, Dock.Top);
             layout.Children.Add(secondary);
-            linkTarget = Button(secondary, T("Vincular ficha de destino", "Link destination product"), async () => await EnterTarget());
-            confirm = Button(secondary, T("Marcar / desmarcar reclamación", "Toggle claimed"), () =>
+            linkTarget = Button(secondary, T("LinkTarget"), async () => await EnterTarget());
+            confirm = Button(secondary, T("ToggleClaim"), () =>
             {
                 if (grid.SelectedItem is Row row) plugin.Confirm(row.Cycle);
             });
-            Button(secondary, T("Ajustes", "Settings"), plugin.OpenSettings);
+            Button(secondary, T("Settings"), plugin.OpenSettings);
 
             status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 8) };
             status.SetResourceReference(StyleProperty, "BaseTextBlockStyle");
             DockPanel.SetDock(status, Dock.Top);
             layout.Children.Add(status);
             grid = new DataGrid { IsReadOnly = true, CanUserAddRows = false, AutoGenerateColumns = false, SelectionMode = DataGridSelectionMode.Single };
-            Column(T("Oferta", "Offer"), nameof(Row.Title), true);
-            Column(T("Tienda", "Store"), nameof(Row.Store));
-            Column(T("Destino", "Destination"), nameof(Row.Destination));
-            Column(T("Propiedad", "Ownership"), nameof(Row.Ownership));
-            Column(T("Categoría", "Category"), nameof(Row.Type));
-            Column(T("Estado", "Status"), nameof(Row.State));
-            Column(T("Inicio", "Starts"), nameof(Row.Start));
-            Column(T("Fin", "Ends"), nameof(Row.End));
+            Column(T("Offer"), nameof(Row.Title), true);
+            Column(T("Store"), nameof(Row.Store));
+            Column(T("Destination"), nameof(Row.Destination));
+            Column(T("Ownership"), nameof(Row.Ownership));
+            Column(T("Category"), nameof(Row.Type));
+            Column(T("Status"), nameof(Row.State));
+            Column(T("Starts"), nameof(Row.Start));
+            Column(T("Ends"), nameof(Row.End));
             layout.Children.Add(grid);
             grid.SelectionChanged += (_, __) => SelectionChanged();
         }
@@ -107,7 +107,7 @@ namespace PlayniteFreeGameClaimer
             hideOwned.IsChecked = preferences.HideOwned;
             busy = running;
             refresh.IsEnabled = refreshAll.IsEnabled = !busy;
-            status.Text = checking ? T("Comprobando tiendas…", "Checking stores…") : "";
+            status.Text = checking ? T("CheckingStores") : "";
             status.Visibility = checking ? Visibility.Visible : Visibility.Collapsed;
             Rows();
         }
@@ -135,29 +135,29 @@ namespace PlayniteFreeGameClaimer
                     (filter.SelectedIndex == 2 && upcoming) || (filter.SelectedIndex == 3 && !upcoming)) continue;
 
                 string state;
-                if (cycle.CodeRedeemed) state = T("Canje confirmado manualmente", "Redemption confirmed manually");
-                else if (codePending) state = T("Código pendiente de canje", "Code awaiting redemption");
-                else if (cycle.ConfirmedManually) state = T("Marcada como reclamada", "Marked claimed");
-                else if (acquired) state = T("Reclamada automáticamente", "Claimed automatically");
-                else if (owned) state = T("Ya en propiedad", "Already owned");
-                else if (closed) state = T("Finalizada", "Ended");
-                else if (upcoming) state = T("Próxima", "Upcoming");
-                else if (cycle.RequestedSteamClaim) state = T("Revisar en Steam", "Check on Steam");
+                if (cycle.CodeRedeemed) state = T("Redeemed");
+                else if (codePending) state = T("PendingCode");
+                else if (cycle.ConfirmedManually) state = T("ManualClaimed");
+                else if (acquired) state = T("AutoClaimed");
+                else if (owned) state = T("AlreadyOwned");
+                else if (closed) state = T("Ended");
+                else if (upcoming) state = T("Upcoming");
+                else if (cycle.RequestedSteamClaim) state = T("CheckSteam");
                 else if (cycle.Store == Store.Prime && cycle.Offer.DeliveryClaimed)
-                    state = PrimeFeed.UsesCode(cycle.Offer.Destination) ? T("Código por recuperar", "Code to recover") :
-                        T("Reclamada en Amazon · destino sin verificar", "Claimed on Amazon · destination unverified");
+                    state = PrimeFeed.UsesCode(cycle.Offer.Destination) ? T("RecoverCode") :
+                        T("AmazonUnverified");
                 else if (cycle.RequestedPrimeClaim || cycle.RequestedIndieClaim || cycle.RequestedGogClaim)
-                    state = T("Revisar en tienda", "Check at store");
-                else if (plugin.IsAvailable(cycle)) state = T("Disponible para reclamar", "Available to claim");
-                else state = T("Propiedad sin verificar", "Ownership unverified");
+                    state = T("CheckStore");
+                else if (plugin.IsAvailable(cycle)) state = T("Available");
+                else state = T("OwnershipUnknown");
 
                 rows.Add(new Row
                 {
                     Cycle = cycle, State = state,
                     Destination = cycle.Store == Store.Prime ? Target(cycle.Offer.Destination) : Shop(cycle.Store),
-                    Ownership = owned || acquired ? T("En propiedad", "Owned") :
-                        plugin.IsAvailable(cycle) ? T("Sin licencia en la cuenta", "Not owned by account") :
-                        T("Sin verificar", "Unverified")
+                    Ownership = owned || acquired ? T("Owned") :
+                        plugin.IsAvailable(cycle) ? T("NotOwned") :
+                        T("Unverified")
                 });
             }
             var ordered = rows.OrderBy(r => r.Cycle.Closed.HasValue || r.Cycle.Offer.End <= now)
@@ -177,7 +177,7 @@ namespace PlayniteFreeGameClaimer
                 case Destination.Gog: return "GOG";
                 case Destination.Microsoft: return "Microsoft Store";
                 case Destination.Legacy: return "Legacy Games";
-                default: return T("Por identificar en Luna", "Check destination on Luna");
+                default: return T("LunaTarget");
             }
         }
 
@@ -200,10 +200,10 @@ namespace PlayniteFreeGameClaimer
             if (!(grid.SelectedItem is Row row)) return;
             var panel = new StackPanel { Margin = new Thickness(16), MinWidth = 390 };
             var input = new TextBox { Margin = new Thickness(0, 4, 0, 8) };
-            panel.Children.Add(new Label { Content = T("URL de la ficha oficial del juego", "Official product page URL"), Target = input });
+            panel.Children.Add(new Label { Content = T("TargetUrl"), Target = input });
             panel.Children.Add(input);
-            var dialog = plugin.CreateDialog(T("Vincular ficha de destino", "Link destination product"), panel);
-            Button(panel, T("Comprobar", "Check"), () =>
+            var dialog = plugin.CreateDialog(T("LinkTarget"), panel);
+            Button(panel, T("Check"), () =>
             {
                 if (!string.IsNullOrWhiteSpace(input.Text)) dialog.DialogResult = true;
             }).IsDefault = true;
@@ -215,11 +215,11 @@ namespace PlayniteFreeGameClaimer
         {
             if (!(grid.SelectedItem is Row row)) return;
             var panel = new StackPanel { Margin = new Thickness(16), MinWidth = 300 };
-            panel.Children.Add(new Label { Content = T("Código de canje", "Redemption code") });
+            panel.Children.Add(new Label { Content = T("RedemptionCode") });
             var input = new PasswordBox { MaxLength = 120, Margin = new Thickness(0, 4, 0, 8) };
             panel.Children.Add(input);
-            var dialog = plugin.CreateDialog(T("Guardar código", "Save code"), panel);
-            Button(panel, T("Guardar", "Save"), () =>
+            var dialog = plugin.CreateDialog(T("SaveCode"), panel);
+            Button(panel, T("Save"), () =>
             {
                 if (!string.IsNullOrWhiteSpace(input.Password)) dialog.DialogResult = true;
             }).IsDefault = true;

@@ -46,8 +46,7 @@ namespace PlayniteFreeGameClaimer
 
     internal static class Labels
     {
-        public static string T(string es, string en) =>
-            CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "es" ? es : en;
+        public static string T(string key) => ResourceProvider.GetString("LOCFreeGamesClaimer" + key);
 
         public static string Shop(Store store)
         {
@@ -112,9 +111,9 @@ namespace PlayniteFreeGameClaimer
             if (view == null) return true;
             var candidate = view.Read();
             if (candidate.Hours < 1 || candidate.Hours > 168)
-                errors.Add(Labels.T("El intervalo debe estar entre 1 y 168 horas.", "Choose an interval from 1 to 168 hours."));
+                errors.Add(Labels.T("InvalidInterval"));
             if (!ValidCountry(candidate.Country))
-                errors.Add(Labels.T("Introduce un código de país de dos letras.", "Enter a two-letter country code."));
+                errors.Add(Labels.T("InvalidCountry"));
             return errors.Count == 0;
         }
     }
@@ -139,41 +138,39 @@ namespace PlayniteFreeGameClaimer
         {
             var panel = new StackPanel { Margin = new Thickness(12) };
             Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            startup = Check(panel, Labels.T("Comprobar al iniciar Playnite", "Check when Playnite starts"), settings.Startup);
-            periodic = Check(panel, Labels.T("Comprobar periódicamente", "Check periodically"), settings.Periodic);
-            hours = Field(panel, Labels.T("Intervalo global (horas)", "Global interval (hours)"), settings.Hours.ToString());
-            country = Field(panel, Labels.T("País para Epic y Steam (por ejemplo, ES)", "Country for Epic and Steam (for example, US)"), settings.Country);
-            sync = Check(panel, Labels.T("Añadir a la biblioteca local los juegos reclamados automáticamente en Steam",
-                "Add automatically claimed Steam games to the local library"), settings.SyncSteam);
-            syncOther = Check(panel, Labels.T("Añadir a la biblioteca local los juegos confirmados automáticamente en otras tiendas",
-                "Add automatically confirmed games from other stores to the local library"), settings.SyncOtherStores);
+            startup = Check(panel, Labels.T("Startup"), settings.Startup);
+            periodic = Check(panel, Labels.T("Periodic"), settings.Periodic);
+            hours = Field(panel, Labels.T("Interval"), settings.Hours.ToString());
+            country = Field(panel, Labels.T("Country"), settings.Country);
+            sync = Check(panel, Labels.T("SyncSteam"), settings.SyncSteam);
+            syncOther = Check(panel, Labels.T("SyncOthers"), settings.SyncOtherStores);
 
             var updateRow = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
             var search = new Button
             {
-                Content = Labels.T("Buscar actualizaciones", "Check for updates"),
+                Content = Labels.T("CheckUpdates"),
                 Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 2, 12, 2)
             };
             updateRow.Children.Add(search);
             updates = new ComboBox
             {
-                ItemsSource = new[] { Labels.T("No detectar actualizaciones", "Do not check for updates"),
-                    Labels.T("Detectar", "Detect"), Labels.T("Detectar e instalar", "Detect and install") },
+                ItemsSource = new[] { Labels.T("DisableUpdates"),
+                    Labels.T("Detect"), Labels.T("DetectInstall") },
                 SelectedIndex = !settings.CheckUpdates ? 0 : settings.InstallOnClick ? 2 : 1,
                 MinWidth = 210, VerticalAlignment = VerticalAlignment.Center
             };
-            updateRow.Children.Add(new Label { Content = Labels.T("Acción por defecto", "Default action"),
+            updateRow.Children.Add(new Label { Content = Labels.T("DefaultAction"),
                 Target = updates, VerticalAlignment = VerticalAlignment.Center });
             updateRow.Children.Add(updates);
             panel.Children.Add(updateRow);
             var updateStatus = Text();
-            var installed = Labels.T("Versión instalada ", "Installed version ") + UpdateCheck.Display(UpdateCheck.Installed);
+            var installed = Labels.T("Installed") + " " + UpdateCheck.Display(UpdateCheck.Installed);
             updateStatus.Text = installed;
             panel.Children.Add(updateStatus);
             search.Click += async (_, __) =>
             {
                 search.IsEnabled = false;
-                updateStatus.Text = installed + " · " + Labels.T("Buscando…", "Checking…");
+                updateStatus.Text = installed + " · " + Labels.T("Checking");
                 try { updateStatus.Text = installed + " · " + await plugin.CheckForUpdates(manual: true); }
                 finally { search.IsEnabled = true; }
             };
@@ -208,7 +205,7 @@ namespace PlayniteFreeGameClaimer
                     using (var request = new CancellationTokenSource())
                     {
                         pending = request;
-                        session.Text = Labels.T("Comprobando sesión…", "Checking session…");
+                        session.Text = Labels.T("CheckingSession");
                         var result = await plugin.AccountStatus(store, request.Token);
                         if (pending == request) pending = null;
                         if (!request.IsCancellationRequested) session.Text = result;
@@ -229,25 +226,25 @@ namespace PlayniteFreeGameClaimer
                     };
                     actions.Children.Add(button);
                 }
-                AddAction(Labels.T("Abrir cuenta", "Open account"), () => plugin.OpenAccount(store));
+                AddAction(Labels.T("OpenAccount"), () => plugin.OpenAccount(store));
                 if (store == Store.Steam)
-                    AddAction(Labels.T("Vincular sesión de Steam", "Link Steam session"), () => plugin.LinkSteam(false));
+                    AddAction(Labels.T("LinkSteam"), () => plugin.LinkSteam(false));
 
                 var choices = new List<string>
                 {
-                    Labels.T("Desactivado", "Disabled"),
-                    Labels.T("Reclamación manual", "Manual claim")
+                    Labels.T("Disabled"),
+                    Labels.T("ManualClaim")
                 };
                 if (store == Store.Steam || store == Store.Prime || store == Store.IndieGala || store == Store.Gog)
-                    choices.Add(Labels.T("Reclamación automática (experimental)", "Automatic claim (experimental)"));
+                    choices.Add(Labels.T("AutoClaim"));
                 var mode = new ComboBox { ItemsSource = choices, SelectedIndex = Math.Min((int)options.Mode, choices.Count - 1) };
                 body.Children.Add(mode);
                 stores.Add(store, new StoreFields
                 {
                     Actions = actions, LastCheck = lastCheck, Mode = mode,
-                    Games = Check(body, Labels.T("Juegos para conservar", "Free-to-keep games"), options.Games),
-                    Dlc = Check(body, Labels.T("Contenido descargable (DLC)", "Downloadable content (DLC)"), options.Dlc, store == Store.Epic || store == Store.Steam),
-                    Upcoming = Check(body, Labels.T("Mostrar próximas promociones", "Show upcoming promotions"), options.Upcoming, store == Store.Epic)
+                    Games = Check(body, Labels.T("KeepGames"), options.Games),
+                    Dlc = Check(body, Labels.T("Dlc"), options.Dlc, store == Store.Epic || store == Store.Steam),
+                    Upcoming = Check(body, Labels.T("ShowUpcoming"), options.Upcoming, store == Store.Epic)
                 });
             }
         }
@@ -267,8 +264,8 @@ namespace PlayniteFreeGameClaimer
             {
                 entry.Value.Actions.IsEnabled = enabled;
                 entry.Value.LastCheck.Text = checks.TryGetValue(entry.Key, out var result)
-                    ? Labels.T("Última comprobación · ", "Last check · ") + result
-                    : Labels.T("Sin comprobaciones en esta sesión", "No checks this session");
+                    ? Labels.T("LastCheck") + " " + result
+                    : Labels.T("NotChecked");
             }
         }
 

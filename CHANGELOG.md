@@ -1,5 +1,10 @@
 # Historial de cambios
 
+## 0.2.20 · 13 de diciembre de 2026
+
+- La interfaz usa la localización de Playnite en español, inglés, francés, alemán, italiano y portugués de Brasil y Portugal, con respaldo en inglés.
+- El instalador incluye los diccionarios de idioma y el actualizador valida sus rutas. Desde versiones anteriores, abre el paquete de forma manual.
+
 ## 0.2.19 · 13 de diciembre de 2026
 
 - Los avisos de juegos gratuitos usan el formato `It's FREE! - Nombre del juego (Tienda)`.
