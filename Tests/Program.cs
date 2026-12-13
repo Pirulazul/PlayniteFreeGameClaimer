@@ -260,8 +260,11 @@ internal static class Program
         var dll = Path.Combine(folder, "PlayniteFreeGameClaimer.dll");
         using (var archive = ZipFile.OpenRead(path))
         {
-            foreach (var file in new[] { "extension.yaml", "LICENSE", "NOTICE.md", "README.md" })
+            foreach (var file in new[] { "extension.yaml", "icon.png", "LICENSE", "NOTICE.md", "README.md", "CHANGELOG.md" })
                 Check(archive.GetEntry(file) != null, "package includes " + file);
+            using (var manifest = new StreamReader(archive.GetEntry("extension.yaml").Open()))
+                Check(manifest.ReadToEnd().Split('\n').Any(line => line.TrimEnd() == "Icon: icon.png"),
+                    "manifest references the packaged icon at the extension root");
             archive.GetEntry(Path.GetFileName(dll)).ExtractToFile(dll);
         }
 

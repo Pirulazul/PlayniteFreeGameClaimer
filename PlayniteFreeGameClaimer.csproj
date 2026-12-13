@@ -3,7 +3,7 @@
     <TargetFramework>net462</TargetFramework>
     <UseWPF>true</UseWPF>
     <LangVersion>latest</LangVersion>
-    <Version>0.2.15</Version>
+    <Version>0.2.16</Version>
     <NuGetAudit>false</NuGetAudit>
     <DefaultItemExcludes>$(DefaultItemExcludes);Tests/**;dist/**</DefaultItemExcludes>
   </PropertyGroup>
@@ -13,6 +13,6 @@
     <PackageReference Include="AngleSharp" Version="0.9.9" ExcludeAssets="runtime" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Security" />
-    <None Update="extension.yaml;LICENSE;NOTICE.md;README.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="extension.yaml;icon.png;LICENSE;NOTICE.md;README.md;CHANGELOG.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -24,7 +24,7 @@ $packed = $stage + '-Output'
 $dist = Join-Path $PSScriptRoot 'dist'
 New-Item -ItemType Directory -Force $stage, $packed, $dist | Out-Null
 try {
-    foreach ($file in 'PlayniteFreeGameClaimer.dll', 'extension.yaml', 'LICENSE', 'NOTICE.md', 'README.md') {
+    foreach ($file in 'PlayniteFreeGameClaimer.dll', 'extension.yaml', 'icon.png', 'LICENSE', 'NOTICE.md', 'README.md', 'CHANGELOG.md') {
         Copy-Item -LiteralPath (Join-Path $build $file) -Destination $stage
     }
     & $Toolbox pack $stage $packed
