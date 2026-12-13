@@ -1,4 +1,4 @@
-# Playnite Free Game Claimer 0.2.14
+# Playnite Free Game Claimer 0.2.15
 
 Complemento genérico para Playnite 10 Desktop. Interfaz en español o inglés. La actualización conserva el identificador de la extensión, los ajustes y el historial de la versión 0.1.0.
 
