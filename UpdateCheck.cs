@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using System;
+using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
+using System.Linq;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
@@ -30,10 +35,64 @@ namespace PlayniteFreeGameClaimer
             return Full(version) > Full(installed) ? version : null;
         }
 
-        public static async Task<Version> Find(HttpClient client, CancellationToken token)
+        public static Task<JObject> Find(HttpClient client, CancellationToken token) =>
+            Feed.Get(client, Latest, token);
+
+        internal static ProcessStartInfo Installer(string playniteDirectory, string package) =>
+            new ProcessStartInfo(Path.Combine(playniteDirectory, "Playnite.DesktopApp.exe"),
+                "--installext \"" + package + "\"") { UseShellExecute = false };
+
+        internal static async Task<string> Download(HttpClient client, JObject release, Version installed, Guid pluginId,
+            string directory, CancellationToken token)
         {
-            var release = await Feed.Get(client, Latest, token).ConfigureAwait(false);
-            return NewerRelease(release, Installed);
+            var version = NewerRelease(release, installed) ?? throw new InvalidDataException();
+            var tag = "v" + Display(version);
+            var name = "FreeGamesClaimer_" + tag + ".pext";
+            var url = Releases + "/download/" + tag + "/" + name;
+            var asset = (release["assets"] as JArray)?.OfType<JObject>()
+                .SingleOrDefault(a => (string)a["name"] == name);
+            var digest = (string)asset?["digest"];
+            var size = (long?)asset?["size"] ?? 0;
+            if ((string)release["tag_name"] != tag || (string)asset?["browser_download_url"] != url ||
+                size <= 0 || size > client.MaxResponseContentBufferSize ||
+                !Regex.IsMatch(digest ?? "", @"\Asha256:[0-9a-fA-F]{64}\z"))
+                throw new InvalidDataException("Invalid release asset.");
+
+            byte[] data;
+            using (var response = await client.GetAsync(url, token).ConfigureAwait(false))
+            {
+                response.EnsureSuccessStatusCode();
+                data = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+            }
+            token.ThrowIfCancellationRequested();
+            using (var sha = SHA256.Create())
+            {
+                var actual = BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "");
+                if (data.LongLength != size || !actual.Equals(digest.Substring(7), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Package digest mismatch.");
+            }
+            using (var zip = new ZipArchive(new MemoryStream(data), ZipArchiveMode.Read))
+            {
+                if (zip.Entries.Any(e => e.FullName != e.Name || e.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) ||
+                    zip.Entries.Select(e => e.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != zip.Entries.Count ||
+                    zip.GetEntry("PlayniteFreeGameClaimer.dll") == null)
+                    throw new InvalidDataException("Invalid package contents.");
+                var entry = zip.GetEntry("extension.yaml");
+                if (entry == null || entry.Length > 16384) throw new InvalidDataException("Invalid manifest.");
+                using (var reader = new StreamReader(entry.Open()))
+                {
+                    var lines = reader.ReadToEnd().Split('\n').Select(l => l.TrimEnd()).ToArray();
+                    if (!lines.Contains("Id: " + pluginId) || !lines.Contains("Version: " + Display(version)) ||
+                        !lines.Contains("Module: PlayniteFreeGameClaimer.dll"))
+                        throw new InvalidDataException("Unexpected extension or version.");
+                }
+            }
+            token.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(directory);
+            var file = Path.Combine(directory, name);
+            using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                output.Write(data, 0, data.Length);
+            return file;
         }
     }
 }

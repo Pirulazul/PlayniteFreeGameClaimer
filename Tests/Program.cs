@@ -51,6 +51,20 @@ internal static class Program
             Directory.CreateDirectory(folder);
             try
             {
+                if (args.FirstOrDefault() == "--live-update")
+                {
+                    ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                    using (var client = new HttpClient(new HttpClientHandler { UseCookies = false })
+                        { MaxResponseContentBufferSize = 8 * 1024 * 1024, Timeout = TimeSpan.FromSeconds(15) })
+                    {
+                        client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.17");
+                        var release = UpdateCheck.Find(client, CancellationToken.None).GetAwaiter().GetResult();
+                        var package = UpdateCheck.Download(client, release, new Version(0, 0, 0),
+                            new Guid("7ce56a72-c9d6-4d33-8c76-3d3f751e739e"), folder, CancellationToken.None).GetAwaiter().GetResult();
+                        Check(File.Exists(package), "verified GitHub package without installing: " + Path.GetFileName(package));
+                    }
+                    return 0;
+                }
                 Cycles(Path.Combine(folder, "ledger.json"));
                 HistoryRetention(Path.Combine(folder, "retention.json"));
                 Parsers();
@@ -228,8 +242,15 @@ internal static class Program
     private sealed class ReleaseHandler : HttpMessageHandler
     {
         public string Tag = "v99.0.0";
+        public byte[] PackageBytes;
+        public int Downloads;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
+            if (request.RequestUri.AbsoluteUri == UpdateCheck.Releases + "/download/" + Tag + "/FreeGamesClaimer_" + Tag + ".pext")
+            {
+                Downloads++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(PackageBytes) });
+            }
             if (request.Method != HttpMethod.Get || request.RequestUri.AbsoluteUri !=
                 "https://api.github.com/repos/Pirulazul/PlayniteFreeGameClaimer/releases/latest")
                 throw new InvalidOperationException("Unexpected release request");
@@ -240,8 +261,49 @@ internal static class Program
         }
     }
 
+    private static void VerifyDownload(string path, string folder)
+    {
+        var start = UpdateCheck.Installer(@"C:\Playnite", @"C:\Temp Files\update.pext");
+        Check(start.FileName == @"C:\Playnite\Playnite.DesktopApp.exe" &&
+            start.Arguments == "--installext \"C:\\Temp Files\\update.pext\"" && !start.UseShellExecute,
+            "Playnite installer receives a separate quoted package path");
+        string version;
+        using (var zip = ZipFile.OpenRead(path))
+        using (var reader = new StreamReader(zip.GetEntry("extension.yaml").Open()))
+            version = reader.ReadToEnd().Split('\n').Single(line => line.StartsWith("Version: ")).Substring(9).Trim();
+        var handler = new ReleaseHandler { Tag = "v" + version, PackageBytes = File.ReadAllBytes(path) };
+        var name = "FreeGamesClaimer_" + handler.Tag + ".pext";
+        var url = UpdateCheck.Releases + "/download/" + handler.Tag + "/" + name;
+        string digest;
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+            digest = "sha256:" + BitConverter.ToString(sha.ComputeHash(handler.PackageBytes)).Replace("-", "").ToLowerInvariant();
+        var asset = new JObject { ["name"] = name, ["browser_download_url"] = url,
+            ["size"] = handler.PackageBytes.Length, ["digest"] = digest };
+        var release = new JObject { ["tag_name"] = handler.Tag, ["assets"] = new JArray(asset) };
+        var id = new Guid("7ce56a72-c9d6-4d33-8c76-3d3f751e739e");
+        using (var client = new HttpClient(handler))
+        {
+            string Download(Guid expected) => UpdateCheck.Download(client, release, new Version(0, 0, 0),
+                expected, folder, CancellationToken.None).GetAwaiter().GetResult();
+            bool Rejected(Guid expected)
+            {
+                try { Download(expected); return false; }
+                catch (InvalidDataException) { return true; }
+            }
+            asset["browser_download_url"] = "https://example.org/" + name;
+            Check(Rejected(id) && handler.Downloads == 0, "external update URL rejected before download");
+            asset["browser_download_url"] = url;
+            asset["digest"] = "sha256:" + new string('0', 64);
+            Check(Rejected(id), "corrupted update rejected");
+            asset["digest"] = digest;
+            Check(Rejected(Guid.NewGuid()), "wrong plugin identifier rejected");
+            Check(File.ReadAllBytes(Download(id)).SequenceEqual(handler.PackageBytes), "verified update is byte-identical");
+        }
+    }
+
     private static void Package(string path, string folder)
     {
+        VerifyDownload(path, folder);
         var installed = new Version(0, 2, 9, 0);
         var release = new JObject { ["tag_name"] = "v0.2.10" };
         Check(UpdateCheck.NewerRelease(release, installed) == new Version(0, 2, 10), "numeric release comparison");
@@ -321,10 +383,13 @@ internal static class Program
         var sections = settingsPanel.Children.OfType<Expander>().ToArray();
         const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
         var updateRow = settingsPanel.Children.OfType<WrapPanel>().Single();
-        var toggle = updateRow.Children.OfType<CheckBox>().Single();
+        var toggle = updateRow.Children.OfType<ComboBox>().Single();
         var manual = updateRow.Children.OfType<Button>().Single();
-        Check(toggle.IsChecked == true && manual.IsEnabled, "automatic updates default on and manual search enabled");
-        toggle.IsChecked = false;
+        Check(toggle.Items.Count == 3 && toggle.SelectedIndex == 1 && manual.IsEnabled, "default action is detect only");
+        toggle.SelectedIndex = 2;
+        var installDraft = settingsView.GetType().GetMethod("Read").Invoke(settingsView, null);
+        Check((bool)installDraft.GetType().GetProperty("InstallOnClick").GetValue(installDraft), "install on click is opt-in");
+        toggle.SelectedIndex = 0;
         var draft = settingsView.GetType().GetMethod("Read").Invoke(settingsView, null);
         Check(!(bool)draft.GetType().GetProperty("CheckUpdates").GetValue(draft) && manual.IsEnabled,
             "update preference is saved independently from manual search");
@@ -353,8 +418,13 @@ internal static class Program
                 messages.Clear();
                 current.GetType().GetProperty("CheckUpdates").SetValue(current, true);
                 await Search(false);
-                Check(messages.Count == 1 && messages[0].Type == NotificationType.Info,
+                Check(messages.Count == 1 && messages[0].Type == NotificationType.Info && messages[0].Text.Contains("GitHub"),
                     "enabled startup check notifies about a newer release");
+                messages.Clear();
+                current.GetType().GetProperty("InstallOnClick").SetValue(current, true);
+                await Search(false);
+                Check(messages.Count == 1 && !messages[0].Text.Contains("GitHub") && messages[0].ActivationAction != null &&
+                    handler.Downloads == 0, "install notification waits for a click before downloading");
                 messages.Clear();
                 handler.Tag = "invalid";
                 Check(!string.IsNullOrEmpty(await Search(true)) && messages.Count == 0,

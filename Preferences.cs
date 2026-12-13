@@ -25,6 +25,7 @@ namespace PlayniteFreeGameClaimer
         public bool Startup { get; set; } = true;
         public bool Periodic { get; set; } = true;
         public bool CheckUpdates { get; set; } = true;
+        public bool InstallOnClick { get; set; }
         public bool SyncSteam { get; set; }
         public bool SyncOtherStores { get; set; }
         public int Hours { get; set; } = 6;
@@ -119,7 +120,8 @@ namespace PlayniteFreeGameClaimer
     internal sealed class SettingsView : UserControl
     {
         private readonly TextBlock feedback = Text();
-        private readonly CheckBox startup, periodic, sync, syncOther, updates;
+        private readonly CheckBox startup, periodic, sync, syncOther;
+        private readonly ComboBox updates;
         private readonly TextBox hours, country;
         private readonly Dictionary<Store, StoreFields> stores = new Dictionary<Store, StoreFields>();
 
@@ -145,15 +147,22 @@ namespace PlayniteFreeGameClaimer
                 "Add automatically confirmed games from other stores to the local library"), settings.SyncOtherStores);
 
             var updateRow = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
-            updates = Check(updateRow, Labels.T("Buscar actualizaciones al iniciar Playnite",
-                "Check for updates when Playnite starts"), settings.CheckUpdates);
-            updates.VerticalAlignment = VerticalAlignment.Center;
             var search = new Button
             {
                 Content = Labels.T("Buscar actualizaciones", "Check for updates"),
-                Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(10, 2, 0, 2)
+                Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 2, 12, 2)
             };
             updateRow.Children.Add(search);
+            updates = new ComboBox
+            {
+                ItemsSource = new[] { Labels.T("No detectar actualizaciones", "Do not check for updates"),
+                    Labels.T("Detectar", "Detect"), Labels.T("Detectar e instalar", "Detect and install") },
+                SelectedIndex = !settings.CheckUpdates ? 0 : settings.InstallOnClick ? 2 : 1,
+                MinWidth = 210, VerticalAlignment = VerticalAlignment.Center
+            };
+            updateRow.Children.Add(new Label { Content = Labels.T("Acción por defecto", "Default action"),
+                Target = updates, VerticalAlignment = VerticalAlignment.Center });
+            updateRow.Children.Add(updates);
             panel.Children.Add(updateRow);
             var updateStatus = Text();
             var installed = Labels.T("Versión instalada ", "Installed version ") + UpdateCheck.Display(UpdateCheck.Installed);
@@ -267,7 +276,8 @@ namespace PlayniteFreeGameClaimer
             {
                 Startup = startup.IsChecked == true,
                 Periodic = periodic.IsChecked == true,
-                CheckUpdates = updates.IsChecked == true,
+                CheckUpdates = updates.SelectedIndex != 0,
+                InstallOnClick = updates.SelectedIndex == 2,
                 SyncSteam = sync.IsChecked == true,
                 SyncOtherStores = syncOther.IsChecked == true,
                 Hours = int.TryParse(hours.Text, out var value) ? value : 0,

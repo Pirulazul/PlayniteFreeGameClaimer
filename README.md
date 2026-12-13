@@ -1,4 +1,4 @@
-# Playnite Free Game Claimer 0.2.16
+# Playnite Free Game Claimer 0.2.17
 
 [Historial de cambios](CHANGELOG.md)
 
@@ -12,9 +12,13 @@ Las promociones finalizadas se eliminan del historial 24 horas después de su fi
 
 ## Actualizaciones
 
-Por defecto, al iniciar Playnite se consulta la última versión estable publicada en GitHub. Si hay una versión superior a la instalada, pulsa la notificación de Playnite para abrir la [página de versiones](https://github.com/Pirulazul/PlayniteFreeGameClaimer/releases) en el navegador. La descarga y la instalación son manuales.
+En **Ajustes**, junto a **Buscar actualizaciones**, selecciona la **Acción por defecto** y guarda los cambios.
 
-En **Ajustes**, desmarca **Buscar actualizaciones al iniciar Playnite** y guarda para desactivar la consulta automática. El botón **Buscar actualizaciones** funciona en cualquier momento. El resultado se muestra junto a la versión instalada. Esta búsqueda es independiente de las comprobaciones de ofertas.
+- **No detectar actualizaciones** desactiva la búsqueda al iniciar Playnite. La búsqueda manual sigue disponible y el aviso abre GitHub.
+- **Detectar** es la opción predeterminada. Si GitHub publica una versión estable superior, pulsa el aviso para abrir la [página de versiones](https://github.com/Pirulazul/PlayniteFreeGameClaimer/releases).
+- **Detectar e instalar** descarga el instalador oficial solo al pulsar el aviso. El complemento comprueba el tamaño, el SHA-256 publicado por GitHub, el identificador de la extensión y la versión del paquete. Después abre el instalador de Playnite. Confirma la instalación y reinicia cuando Playnite lo solicite.
+
+La búsqueda de actualizaciones es independiente de las comprobaciones de ofertas. Si habías desactivado la búsqueda al iniciar Playnite, se conserva esa preferencia.
 
 ## Uso
 
