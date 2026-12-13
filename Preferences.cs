@@ -26,6 +26,7 @@ namespace PlayniteFreeGameClaimer
         public bool Periodic { get; set; } = true;
         public bool CheckUpdates { get; set; } = true;
         public bool InstallOnClick { get; set; }
+        public bool HideOwned { get; set; }
         public bool SyncSteam { get; set; }
         public bool SyncOtherStores { get; set; }
         public int Hours { get; set; } = 6;
@@ -98,6 +99,7 @@ namespace PlayniteFreeGameClaimer
         {
             if (view == null) return;
             var updated = view.Read();
+            updated.HideOwned = Current.HideOwned;
             plugin.Persist(updated);
             Current = updated;
             view = null;

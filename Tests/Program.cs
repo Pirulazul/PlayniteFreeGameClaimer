@@ -57,7 +57,7 @@ internal static class Program
                     using (var client = new HttpClient(new HttpClientHandler { UseCookies = false })
                         { MaxResponseContentBufferSize = 8 * 1024 * 1024, Timeout = TimeSpan.FromSeconds(15) })
                     {
-                        client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.17");
+                        client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.18");
                         var release = UpdateCheck.Find(client, CancellationToken.None).GetAwaiter().GetResult();
                         var package = UpdateCheck.Download(client, release, new Version(0, 0, 0),
                             new Guid("7ce56a72-c9d6-4d33-8c76-3d3f751e739e"), folder, CancellationToken.None).GetAwaiter().GetResult();
@@ -244,8 +244,21 @@ internal static class Program
         public string Tag = "v99.0.0";
         public byte[] PackageBytes;
         public int Downloads;
+        public bool CatalogTimeout;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
+            string catalog = null;
+            switch (request.RequestUri.Host)
+            {
+                case "store-site-backend-static.ak.epicgames.com":
+                    catalog = "{'data':{'Catalog':{'searchStore':{'elements':[]}}}}"; break;
+                case "store.steampowered.com": catalog = "{'results_html':'','total_count':0}"; break;
+                case "sections.gog.com":
+                    if (CatalogTimeout) throw new TimeoutException();
+                    catalog = "{'sections':[]}"; break;
+            }
+            if (catalog != null)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(catalog) });
             if (request.RequestUri.AbsoluteUri == UpdateCheck.Releases + "/download/" + Tag + "/FreeGamesClaimer_" + Tag + ".pext")
             {
                 Downloads++;
@@ -345,6 +358,17 @@ internal static class Program
             throw new NotSupportedException(call.MethodName);
         });
         var paths = Mock<IPlaynitePathsAPI>(_ => folder);
+        // The Playnite host normally initializes this service before loading extensions.
+        var serializer = Mock<Playnite.SDK.Data.IDataSerializer>(call =>
+        {
+            if (call.MethodName == "ToJson") return Newtonsoft.Json.JsonConvert.SerializeObject(call.Args[0]);
+            if (call.MethodName == "FromJsonFile")
+                return Newtonsoft.Json.JsonConvert.DeserializeObject(File.ReadAllText((string)call.Args[0]),
+                    call.MethodBase.GetGenericArguments()[0]);
+            throw new NotSupportedException(call.MethodName);
+        });
+        typeof(Playnite.SDK.Data.Serialization).GetMethod("Init", BindingFlags.Static | BindingFlags.NonPublic)
+            .Invoke(null, new object[] { serializer });
         var messages = new System.Collections.ObjectModel.ObservableCollection<NotificationMessage>();
         var notifications = Mock<INotificationsAPI>(call =>
         {
@@ -352,13 +376,45 @@ internal static class Program
             if (call.MethodName == "Add") { messages.Add((NotificationMessage)call.Args[0]); return null; }
             throw new NotSupportedException(call.MethodName);
         });
-        var mainView = Mock<IMainViewAPI>(_ => Dispatcher.CurrentDispatcher);
+        bool openedSettings = false, simulateProblems = true;
+        var mainView = Mock<IMainViewAPI>(call =>
+        {
+            if (call.MethodName == "OpenPluginSettings") { openedSettings = true; return true; }
+            return Dispatcher.CurrentDispatcher;
+        });
+        var visits = new System.Collections.Generic.List<string>();
+        var webViews = Mock<IWebViewFactory>(factory =>
+        {
+            string address = null;
+            return Mock<IWebView>(call =>
+            {
+                switch (call.MethodName)
+                {
+                    case "Navigate":
+                        address = (string)call.Args[0];
+                        visits.Add(address);
+                        if (simulateProblems && address.Contains("gog.com")) throw new TimeoutException();
+                        return null;
+                    case "Dispose": return null;
+                    case "GetCurrentAddress": return address;
+                    case "get_CanExecuteJavascriptInMainFrame": return true;
+                    case "EvaluateScriptAsync":
+                        var script = (string)call.Args[0];
+                        object value = true;
+                        if (script == "window.__pfgcRead") value = simulateProblems ? "{'state':'login'}" : "{'state':'ready'}";
+                        if (script == "window.__pfgcResult") value = "{'state':'ready','account':'1234'}";
+                        return Task.FromResult(new JavaScriptEvaluationResult { Success = true, Result = value });
+                    default: throw new NotSupportedException(call.MethodName);
+                }
+            });
+        });
         var api = Mock<IPlayniteAPI>(call =>
         {
             switch (call.MethodName)
             {
                 case "get_Paths": return paths;
                 case "get_MainView": return mainView;
+                case "get_WebViews": return webViews;
                 case "get_Dialogs": return dialogs;
                 case "get_Notifications": return notifications;
                 case "GetType": return typeof(IPlayniteAPI);
@@ -432,6 +488,34 @@ internal static class Program
                 handler.Tag = "v" + type.Assembly.GetName().Version.ToString(3);
                 await Search(true);
                 Check(messages.Count == 0, "installed version generates no update notification");
+                var run = type.GetMethod("Run", instance);
+                Task Startup() => (Task)run.Invoke(plugin, new object[] { false, true });
+                await Startup();
+                Check(messages.Count == 1 && messages[0].Type == NotificationType.Error &&
+                    messages[0].Text.Contains("Steam") && messages[0].Text.Contains("Epic Games Store") &&
+                    messages[0].Text.Contains("GOG") && !messages[0].Text.Contains("IndieGala") &&
+                    !messages[0].Text.Contains("Prime Gaming"), "one startup warning only for enabled stores");
+                var warning = messages[0].Text;
+                Check((warning.Contains("Inicia sesión") || warning.Contains("Sign in")) &&
+                    (warning.Contains("no responde") || warning.Contains("timed out")),
+                    "startup distinguishes a signed-out store from a timeout");
+                messages[0].ActivationAction();
+                Check(openedSettings, "startup warning opens plugin settings");
+                messages.Clear();
+                simulateProblems = false;
+                var ledger = type.GetField("ledger", instance).GetValue(plugin);
+                ledger.GetType().GetProperty("SteamAccount").SetValue(ledger, "1234");
+                visits.Clear();
+                await Startup();
+                Check(messages.Count == 0 && visits.Count == 3, "verified active sessions stay silent without offers");
+                handler.CatalogTimeout = true;
+                await Startup();
+                Check(messages.Count == 1 && messages[0].Text.Contains("GOG") && !messages[0].Text.Contains("Steam"),
+                    "catalog timeout warns even with a valid session");
+                messages.Clear();
+                visits.Clear();
+                await (Task)run.Invoke(plugin, new object[] { false, false });
+                Check(messages.Count == 0 && visits.Count == 0, "manual checks do not repeat startup warnings");
             }
             finally { frame.Continue = false; }
         });
@@ -440,6 +524,7 @@ internal static class Program
         var checking = type.GetField("checking", instance);
         var render = type.GetMethod("Render", instance);
         var checks = (System.Collections.IDictionary)type.GetField("feedStatus", instance).GetValue(plugin);
+        checks.Clear();
         checks.Add(Enum.Parse(type.Assembly.GetType("PlayniteFreeGameClaimer.Store"), "Steam"), "12/12/2026 18:45");
         checking.SetValue(plugin, true);
         render.Invoke(plugin, null);
@@ -469,7 +554,24 @@ internal static class Program
             }
         }
         Check(settings.VerifySettings(out _), "settings remain valid after collapsing stores");
-        settings.CancelEdit();
+        var owned = bars[0].Children.OfType<CheckBox>().Single();
+        Check(owned.IsChecked == false, "legacy settings show owned games by default");
+        owned.IsChecked = true;
+        owned.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(owned.IsChecked == true, "hide owned filter saves on click");
+        settings.EndEdit();
+        var reopened = (GenericPlugin)Activator.CreateInstance(type, api);
+        var panel = (DockPanel)((UserControl)reopened.GetSidebarItems().Single().Opened()).Content;
+        var restored = panel.Children.OfType<WrapPanel>().First().Children.OfType<CheckBox>().Single();
+        Check(restored.IsChecked == true, "hide owned survives saving settings and recreating the plugin");
+        restored.IsChecked = false;
+        restored.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        reopened.OnApplicationStopped(new OnApplicationStoppedEventArgs());
+        var again = (GenericPlugin)Activator.CreateInstance(type, api);
+        var againPanel = (DockPanel)((UserControl)again.GetSidebarItems().Single().Opened()).Content;
+        Check(againPanel.Children.OfType<WrapPanel>().First().Children.OfType<CheckBox>().Single().IsChecked == false,
+            "unchecking hide owned persists without opening settings");
+        again.OnApplicationStopped(new OnApplicationStoppedEventArgs());
         var themedText = headings.Concat(new[] { status }).ToArray();
         Check(headings.Length == 5 && themedText.All(block => block.FontSize == 16 &&
             block.Foreground == System.Windows.Media.Brushes.WhiteSmoke), "sidebar status and settings headings use dark theme typography");

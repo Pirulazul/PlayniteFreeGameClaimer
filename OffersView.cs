@@ -59,8 +59,18 @@ namespace PlayniteFreeGameClaimer
             toolbar.Children.Add(filter);
             filter.SelectionChanged += (_, __) => Rows();
             hideOwned = new CheckBox { Content = T("Ocultar en propiedad", "Hide owned"), VerticalAlignment = VerticalAlignment.Center };
-            hideOwned.Checked += (_, __) => Rows();
-            hideOwned.Unchecked += (_, __) => Rows();
+            hideOwned.Click += (_, __) =>
+            {
+                settings.HideOwned = hideOwned.IsChecked == true;
+                try { plugin.Persist(settings); }
+                catch (Exception)
+                {
+                    settings.HideOwned = !settings.HideOwned;
+                    hideOwned.IsChecked = settings.HideOwned;
+                    plugin.PlayniteApi.Dialogs.ShowMessage(T("No se pudo guardar el filtro.", "Could not save the filter."));
+                }
+                Rows();
+            };
             toolbar.Children.Add(hideOwned);
 
             var secondary = new WrapPanel();
@@ -94,6 +104,7 @@ namespace PlayniteFreeGameClaimer
         {
             ledger = history;
             settings = preferences;
+            hideOwned.IsChecked = preferences.HideOwned;
             busy = running;
             refresh.IsEnabled = refreshAll.IsEnabled = !busy;
             status.Text = checking ? T("Comprobando tiendas…", "Checking stores…") : "";

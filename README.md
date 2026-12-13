@@ -1,4 +1,4 @@
-# Playnite Free Game Claimer 0.2.17
+# Playnite Free Game Claimer 0.2.18
 
 [Historial de cambios](CHANGELOG.md)
 
@@ -23,11 +23,11 @@ La búsqueda de actualizaciones es independiente de las comprobaciones de oferta
 ## Uso
 
 1. Abre el archivo `.pext` con Playnite y reinicia cuando se solicite.
-2. En la barra lateral, abre **Playnite Free Game Claimer**. El panel ofrece vistas para todas las ofertas, pendientes, historial y próximas promociones. **Ocultar en propiedad** afecta a lo que se muestra. Por defecto también se ven las promociones de juegos en propiedad.
+2. En la barra lateral, abre **Playnite Free Game Claimer**. El panel ofrece vistas para todas las ofertas, pendientes, historial y próximas promociones. **Ocultar en propiedad** solo afecta a lo que se muestra. El cambio se guarda inmediatamente y se conserva al reiniciar. Por defecto también se ven las promociones de juegos en propiedad.
 3. En **Ajustes**, elige el país y habilita las tiendas. Epic, Steam y GOG vienen en modo manual. Prime Gaming e IndieGala se pueden activar en ese mismo panel. Las comprobaciones al inicio y cada seis horas se configuran por separado. El intervalo global admite de 1 a 168 horas.
 4. En **Ajustes**, despliega una tienda para ver su estado de vinculación y la última consulta de esta sesión de Playnite. Pulsa **Abrir cuenta** para iniciar sesión. Steam también permite **Vincular sesión de Steam** para reutilizar la sesión existente. Completa cualquier requisito de inicio de sesión, CAPTCHA o verificación directamente en la página de la tienda.
 
-Steam muestra la vinculación guardada o si está en pausa. Las demás tiendas consultan la sesión web al desplegar la sección y al cerrar la ventana de cuenta. **Sesión sin verificar** indica que la tienda no ha confirmado el estado. Esta consulta de sesión no reclama ofertas.
+Con **Comprobar al iniciar Playnite** activado, se verifican las sesiones y los catálogos de las tiendas habilitadas, aunque no haya ofertas nuevas. Un único aviso reúne las incidencias y permite abrir Ajustes. Se distinguen las sesiones cerradas, los tiempos de espera agotados y las respuestas que no permiten verificar el estado. Al desplegar una tienda en Ajustes o cerrar su ventana de cuenta, se consulta la sesión web. Steam compara la cuenta activa con la vinculada. **Sesión sin verificar** indica que la tienda no ha confirmado el estado. Esta consulta de sesión no reclama ofertas.
 
 La segunda fila del panel reúne **Vincular ficha de destino**, **Marcar / desmarcar reclamación** y **Ajustes**. Durante las consultas el panel muestra **Comprobando tiendas…**.
 

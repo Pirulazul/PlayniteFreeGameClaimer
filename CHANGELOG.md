@@ -1,5 +1,10 @@
 # Historial de cambios
 
+## 0.2.18 · 13 de diciembre de 2026
+
+- Con **Comprobar al iniciar Playnite** activado, el complemento verifica las sesiones y los catálogos de las tiendas habilitadas. Un aviso reúne las incidencias y abre Ajustes al pulsarlo.
+- El panel recuerda **Ocultar en propiedad** después de reiniciar Playnite.
+
 ## 0.2.17 · 13 de diciembre de 2026
 
 - En Ajustes puedes elegir entre **No detectar actualizaciones**, **Detectar** y **Detectar e instalar**. Por defecto, el aviso abre las versiones de GitHub.
