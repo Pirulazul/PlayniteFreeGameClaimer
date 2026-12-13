@@ -1,4 +1,4 @@
-# Playnite Free Game Claimer 0.2.18
+# Playnite Free Game Claimer 0.2.19
 
 [Historial de cambios](CHANGELOG.md)
 

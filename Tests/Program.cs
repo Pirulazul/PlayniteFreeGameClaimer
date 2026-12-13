@@ -57,7 +57,7 @@ internal static class Program
                     using (var client = new HttpClient(new HttpClientHandler { UseCookies = false })
                         { MaxResponseContentBufferSize = 8 * 1024 * 1024, Timeout = TimeSpan.FromSeconds(15) })
                     {
-                        client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.18");
+                        client.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteFreeGameClaimer/0.2.19");
                         var release = UpdateCheck.Find(client, CancellationToken.None).GetAwaiter().GetResult();
                         var package = UpdateCheck.Download(client, release, new Version(0, 0, 0),
                             new Guid("7ce56a72-c9d6-4d33-8c76-3d3f751e739e"), folder, CancellationToken.None).GetAwaiter().GetResult();
@@ -245,6 +245,7 @@ internal static class Program
         public byte[] PackageBytes;
         public int Downloads;
         public bool CatalogTimeout;
+        public bool Giveaway;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             string catalog = null;
@@ -255,7 +256,11 @@ internal static class Program
                 case "store.steampowered.com": catalog = "{'results_html':'','total_count':0}"; break;
                 case "sections.gog.com":
                     if (CatalogTimeout) throw new TimeoutException();
-                    catalog = "{'sections':[]}"; break;
+                    if (!Giveaway) catalog = "{'sections':[]}";
+                    else if (request.RequestUri.AbsolutePath.EndsWith("/sections/example"))
+                        catalog = "{'properties':{'product':{'title':'WarBreeds'},'endDate':'2099-12-31T00:00:00Z'}}";
+                    else catalog = "{'sections':[{'sectionType':'GIVEAWAY_SECTION','sectionId':'example'}]}";
+                    break;
             }
             if (catalog != null)
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(catalog) });
@@ -516,6 +521,12 @@ internal static class Program
                 visits.Clear();
                 await (Task)run.Invoke(plugin, new object[] { false, false });
                 Check(messages.Count == 0 && visits.Count == 0, "manual checks do not repeat startup warnings");
+                handler.CatalogTimeout = false;
+                handler.Giveaway = true;
+                await (Task)run.Invoke(plugin, new object[] { false, false });
+                await (Task)run.Invoke(plugin, new object[] { true, false });
+                Check(messages.Count == 1 && messages[0].Text == "It's FREE! - WarBreeds (GOG)" &&
+                    messages[0].ActivationAction != null, "free game notification uses the exact format once and remains clickable");
             }
             finally { frame.Continue = false; }
         });

@@ -1,5 +1,9 @@
 # Historial de cambios
 
+## 0.2.19 · 13 de diciembre de 2026
+
+- Los avisos de juegos gratuitos usan el formato `It's FREE! - Nombre del juego (Tienda)`.
+
 ## 0.2.18 · 13 de diciembre de 2026
 
 - Con **Comprobar al iniciar Playnite** activado, el complemento verifica las sesiones y los catálogos de las tiendas habilitadas. Un aviso reúne las incidencias y abre Ajustes al pulsarlo.

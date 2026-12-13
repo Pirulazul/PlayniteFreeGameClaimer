@@ -376,7 +376,7 @@ namespace PlayniteFreeGameClaimer
                     if (!SaveHistory()) return;
                     foreach (var cycle in notifications)
                         PlayniteApi.Notifications.Add(new NotificationMessage(Id + ":" + cycle.Id,
-                            Shop(cycle.Store) + " · " + cycle.Offer.Title, NotificationType.Info, () => OpenOffer(cycle)));
+                            $"It's FREE! - {cycle.Offer.Title} ({Shop(cycle.Store)})", NotificationType.Info, () => OpenOffer(cycle)));
                     if (result.Store == Store.Steam && settings.Current.SyncSteam) SyncSteam();
                     if (result.Store != Store.Steam && settings.Current.SyncOtherStores) SyncOther(result.Store);
                     Render();
