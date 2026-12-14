@@ -838,9 +838,8 @@ namespace PlayniteFreeGameClaimer
             Render();
             try
             {
-                // Steam sends signed-out visitors to sign-in and returns them to Account Details.
-                // Opening the protected page also lets Steam restore an existing session itself.
-                if (login) OpenWeb(SteamFeed.Origin + "/account/");
+                // Open the Community form directly, independently of redirects from protected store pages.
+                if (login) OpenWeb("https://steamcommunity.com/login/home/");
                 var result = await new SteamSession(PlayniteApi.WebViews).Check(null, null, false, stop.Token);
                 if (stop.IsCancellationRequested) return;
                 var account = (string)result["account"];

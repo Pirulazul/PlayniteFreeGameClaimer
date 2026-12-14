@@ -440,7 +440,7 @@ internal static class Program
                         return null;
                     case "Dispose": return null;
                     case "OpenDialog":
-                        if (address == "https://store.steampowered.com/account/") steamDialogs++;
+                        if (address == "https://steamcommunity.com/login/home/") steamDialogs++;
                         return null;
                     case "GetCurrentAddress": return address;
                     case "get_CanExecuteJavascriptInMainFrame": return true;
@@ -575,8 +575,8 @@ internal static class Program
                 await (Task)type.GetMethod("LinkSteam", instance).Invoke(plugin, new object[] { true });
                 Check(steamDialogs == 1 && visits.SequenceEqual(new[]
                 {
-                    "https://store.steampowered.com/account/", "https://store.steampowered.com/?l=english"
-                }), "Steam opens the protected account page and checks the session after the dialog returns");
+                    "https://steamcommunity.com/login/home/", "https://store.steampowered.com/?l=english"
+                }), "Steam opens Community sign-in directly and checks the store session after the dialog returns");
             }
             finally { frame.Continue = false; }
         });
