@@ -425,6 +425,7 @@ internal static class Program
             return Dispatcher.CurrentDispatcher;
         });
         var visits = new System.Collections.Generic.List<string>();
+        int steamDialogs = 0;
         var webViews = Mock<IWebViewFactory>(factory =>
         {
             string address = null;
@@ -438,6 +439,9 @@ internal static class Program
                         if (simulateProblems && address.Contains("gog.com")) throw new TimeoutException();
                         return null;
                     case "Dispose": return null;
+                    case "OpenDialog":
+                        if (address == "https://store.steampowered.com/account/") steamDialogs++;
+                        return null;
                     case "GetCurrentAddress": return address;
                     case "get_CanExecuteJavascriptInMainFrame": return true;
                     case "EvaluateScriptAsync":
@@ -567,6 +571,12 @@ internal static class Program
                 await (Task)run.Invoke(plugin, new object[] { true, false });
                 Check(messages.Count == 1 && messages[0].Text == "It's FREE! - WarBreeds (GOG)" &&
                     messages[0].ActivationAction != null, "free game notification uses the exact format once and remains clickable");
+                visits.Clear();
+                await (Task)type.GetMethod("LinkSteam", instance).Invoke(plugin, new object[] { true });
+                Check(steamDialogs == 1 && visits.SequenceEqual(new[]
+                {
+                    "https://store.steampowered.com/account/", "https://store.steampowered.com/?l=english"
+                }), "Steam opens the protected account page and checks the session after the dialog returns");
             }
             finally { frame.Continue = false; }
         });
