@@ -127,7 +127,7 @@ namespace PlayniteFreeGameClaimer
                 if (!closed && !codePending && (options.Mode == Mode.Disabled || !options.Includes(cycle.Offer.Category) ||
                     (upcoming && !options.Upcoming))) continue;
 
-                var owned = plugin.IsOwned(cycle);
+                var owned = plugin.IsOwned(cycle) || (cycle.Store == Store.IndieGala && cycle.OtherStoreClaimed);
                 var acquired = cycle.OtherStoreClaimed || (cycle.ClaimedAutomatically && cycle.OwnedBy == ledger.SteamAccount);
                 var pending = codePending || (!closed && !upcoming && !owned && !acquired && !cycle.ConfirmedManually && !cycle.CodeRedeemed);
                 if (hideOwned.IsChecked == true && owned) continue;
@@ -138,8 +138,8 @@ namespace PlayniteFreeGameClaimer
                 if (cycle.CodeRedeemed) state = T("Redeemed");
                 else if (codePending) state = T("PendingCode");
                 else if (cycle.ConfirmedManually) state = T("ManualClaimed");
-                else if (acquired) state = T("AutoClaimed");
                 else if (owned) state = T("AlreadyOwned");
+                else if (acquired) state = T("AutoClaimed");
                 else if (closed) state = T("Ended");
                 else if (upcoming) state = T("Upcoming");
                 else if (cycle.RequestedSteamClaim) state = T("CheckSteam");

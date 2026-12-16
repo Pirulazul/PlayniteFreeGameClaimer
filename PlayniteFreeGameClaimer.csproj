@@ -3,7 +3,7 @@
     <TargetFramework>net462</TargetFramework>
     <UseWPF>true</UseWPF>
     <LangVersion>latest</LangVersion>
-    <Version>0.2.22</Version>
+    <Version>0.2.23</Version>
     <NuGetAudit>false</NuGetAudit>
     <DefaultItemExcludes>$(DefaultItemExcludes);Tests/**;dist/**</DefaultItemExcludes>
   </PropertyGroup>
